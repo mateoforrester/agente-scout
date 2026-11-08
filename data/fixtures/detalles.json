@@ -1,0 +1,11 @@
+{
+  "fixture:002": {
+    "texto": "API Developer (FastAPI) at Nimbus Tech.\nWe are looking for an API developer with strong Python and FastAPI skills to design and maintain REST services.\nCompensation: USD 4,000 - 5,200 per month, paid as a contractor.\nLocation: fully remote, we hire anywhere in the world, including Latin America.\nSeniority: mid-level."
+  },
+  "fixture:009": {
+    "texto": "Desarrollador Python en Delta Consultores. Buscamos dev Python."
+  },
+  "fixture:003": {
+    "cerrada": true
+  }
+}

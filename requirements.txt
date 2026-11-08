@@ -1,0 +1,25 @@
+# Base del curso (ai_agent_project/requirements.txt)
+python-dotenv>=1.0,<2.0
+pydantic>=2.0,<3.0
+pydantic-settings>=2.0,<3.0
+pytest>=8.0,<9.0
+google-genai>=1.0,<2.0
+
+# Skills (frontmatter YAML de SKILL.md, C10)
+PyYAML>=6.0,<7.0
+
+# Orquestación con HITL durable (C11)
+langgraph>=1.2,<1.3
+langgraph-checkpoint-sqlite>=3.1,<4
+
+# Fuentes de vacantes (adaptadores HTTP + normalización de países a ISO-3166)
+httpx>=0.27,<1.0
+pycountry>=24,<27
+
+# Lectura del CV (onboarding)
+pypdf>=5.0,<7.0
+python-docx>=1.1,<2.0
+
+# Interfaz y descarga del CV en PDF
+streamlit>=1.40,<2.0
+reportlab>=4.0,<6.0

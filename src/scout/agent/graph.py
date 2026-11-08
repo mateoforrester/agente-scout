@@ -1,0 +1,678 @@
+"""Grafo del agente con LangGraph (PARCIAL_2.md, sección 3).
+
+Estructura en las tres etapas de C10 (p22) — preparación, ejecución y persistencia —
+envolviendo el Agent Loop de C9, con el patrón de HITL durable de C11:
+
+    preparar → decidir ⇄ ejecutar_tool
+                  └─ proponer → aprobar_intencion (interrupt) → policy_intencion
+                       → generar_cv → revisar_cv (interrupt) → guardar_cv → decidir
+    decidir (final o límite) → persistir → END
+
+Skills (C10 p5-8, p22): en `preparar` se elige la skill del pedido (`busqueda-laboral` o
+`adaptacion-cv`, con fallback explícito) y su cuerpo entra al contexto del agente. La skill
+guía al agente; el agente usa las tools.
+
+Decisiones de diseño (C11 p9-15):
+- El `interrupt()` vive solo en los nodos de revisión: al reanudar, LangGraph re-ejecuta
+  ese nodo desde el principio, así que antes del interrupt no hay efectos.
+- Aprobar no es ejecutar: después de cada aprobación la policy vuelve a autorizar.
+- Editar crea una versión nueva y vuelve a revisión; la edición del usuario no vuelve al
+  generador (no se pisa lo que escribió).
+- Cada efecto pasa por el registro de acciones (idempotencia): un doble click no repite.
+- Límites explícitos de pasos, tool calls y tiempo (C9 p15).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import json
+import time
+from typing import Any, TypedDict
+
+from langgraph.graph import END, START, StateGraph
+from langgraph.types import interrupt
+from pydantic import ValidationError
+
+from ..cv import diff_de_edicion, validar_edicion
+from ..hitl import DecisionMismatchError, ProposedAction, apply_human_decision, build_action, canonical_hash
+from ..llm.errors import LLMError, TransientProviderError
+from ..memory import CandidateMemory
+from ..observability import JsonlTraceStore, sanitize_for_trace
+from ..schemas import huella_candidato
+from ..security import delimitar
+from ..skills_loader import SkillLoader
+from ..sources.detalle import DetalleFetcher
+from ..tools import ExecutionContext, ToolCall, ToolPolicy, ToolRegistry
+from ..tools.analizar_vacante import FUENTES_SIN_DETALLE
+from ..vacancy_repo import VacancyRepo
+from ..observability import costo_usd
+from .contexto import armar_contexto_agente, resumen_para_traza
+from .deciders import Decider, VistaDecider
+
+# Tools que solo tienen sentido si hay vacantes evaluadas, en este pedido o en uno anterior
+# (allowed_tools por paso, C9 p11).
+_TOOLS_POST_EVALUACION = {"analizar_vacante_profundo", "proponer_adaptar_cv"}
+
+# Campos de la metadata de una tool que se conservan en el state (el resto, solo en la traza).
+_METADATA_EN_STATE = (
+    "status", "error_code", "authorized", "vacante_ids", "vacante_id", "encontrados", "motivo", "fit",
+    "rechazada", "decision_usuario", "cv_final", "cv_version",
+)
+
+# Llamadas repetidas permitidas antes de cortar por falta de progreso (C9 p15).
+MAX_REPETICIONES = 2
+
+# Skill que se carga si el selector no encuentra una clara (fallback explícito, C10 p11).
+SKILL_POR_DEFECTO = "busqueda-laboral"
+# El botón "Adaptar CV" no pasa por el selector: el pedido ya dice qué skill corresponde.
+SKILL_PEDIDO_EXPLICITO = "adaptacion-cv"
+
+
+class ScoutState(TypedDict, total=False):
+    """Estado chico y versionable del run (C11 p5-6): ids y resúmenes, no "todo el chat"."""
+
+    run_id: str
+    thread_id: str
+    # Conversación (sesión) del pedido: va como session_id en cada evento de la traza.
+    conversacion_id: str | None
+    objetivo: str
+    # Conversación previa ya compactada por el runner: resumen de lo viejo + ventana reciente.
+    conversacion: dict
+    pedido_explicito: str | None
+    # Lo fijo del pedido para armar el contexto en cada paso (se calcula en `preparar`).
+    secciones: dict
+    datos: dict
+    hay_evaluadas: bool
+    observaciones: list[dict]
+    step: int
+    tool_calls: int
+    firmas: list[str]
+    repeticiones: int
+    decision: dict | None
+    pending_action: dict | None
+    cv_action: dict | None
+    cv_advertencias: list[str]
+    cv_problemas: list[str]
+    cv_sugerencias: list[str]
+    cv_diff: dict | None
+    hitl_error: str | None
+    resultado_hitl: str | None
+    answer: str | None
+    stop_reason: str | None
+    input_tokens: int
+    output_tokens: int
+    segmento_inicio: float
+
+
+@dataclass
+class AgentDeps:
+    """Dependencias del grafo, construidas por la aplicación (no por el modelo)."""
+
+    user_id: str
+    registry: ToolRegistry
+    policy: ToolPolicy
+    repo: VacancyRepo
+    memory: CandidateMemory
+    decider: Decider
+    traces: JsonlTraceStore
+    skills: SkillLoader
+    # Precios para estimar el costo de cada pedido (tokenomics, C1/C3).
+    input_usd_per_million: float = 0.0
+    output_usd_per_million: float = 0.0
+    # Tope de costo por pedido; `None` = sin tope.
+    max_costo_usd: float | None = None
+    # Lector del detalle de la vacante, para revalidar que sigue abierta antes de generar.
+    fetcher: DetalleFetcher | None = None
+    max_steps: int = 12
+    max_tool_calls: int = 20
+    # Tope de análisis profundos por pedido: cada uno lee una página y llama al modelo.
+    max_analisis_profundos: int = 3
+    timeout_s: float = 120.0
+
+
+def build_graph(deps: AgentDeps, checkpointer):
+    """Construye y compila el grafo con el checkpointer elegido (SqliteSaver en producción)."""
+
+    def trace(state: ScoutState, event: str, **payload: Any) -> None:
+        # Cada evento lleva run_id (la ejecución lógica) y thread_id (lo que usa el checkpointer).
+        deps.traces.append(run_id=state.get("run_id", "?"), session_id=state.get("conversacion_id") or deps.user_id,
+                           event=event,
+                           payload={**payload, "thread_id": state.get("thread_id")})
+
+    def contexto_de_ejecucion(state: ScoutState, *, allow_drafts: bool = False) -> ExecutionContext:
+        return ExecutionContext(user_id=deps.user_id, run_id=state["run_id"], allow_drafts=allow_drafts)
+
+    def trazar_eventos_skill(state: ScoutState) -> None:
+        """Pasa a la traza del run lo que el SkillLoader leyó (qué skill, qué recurso, qué versión)."""
+        for evento in deps.skills.drain_events():
+            nombre = evento.pop("event")
+            if nombre != "metadata_read":  # leer frontmatter es ruido; importa qué se cargó
+                trace(state, f"skill_{nombre}" if not nombre.startswith("skill") else nombre, **evento)
+
+    def elegir_skill(state: ScoutState) -> dict:
+        """Elige la skill del pedido (C10 p11): explicable, con fallback explícito."""
+        if state.get("pedido_explicito"):
+            return {"selected": SKILL_PEDIDO_EXPLICITO, "reason": "pedido_explicito", "candidates": []}
+        seleccion = deps.skills.choose(state["objetivo"])
+        return {
+            "selected": seleccion.selected or SKILL_POR_DEFECTO,
+            "reason": seleccion.reason,
+            "candidates": [
+                {"name": c["name"], "score": c["score"], "matched": c["matched_positive"]}
+                for c in seleccion.candidates
+            ],
+        }
+
+    def vacantes_recientes() -> tuple[str, bool]:
+        """Lista compacta de vacantes ya evaluadas, como dato no confiable (títulos externos)."""
+        huella = huella_candidato(deps.memory.cargar_perfil(), deps.memory.cargar_preferencias())
+        recientes = deps.repo.evaluaciones_recientes(deps.user_id, n=10, candidato_hash=huella)
+        lineas = [
+            f"- {v.id}: {v.titulo} · {v.empresa} — {r.status}, fit "
+            f"{r.evaluacion.fit if r.evaluacion else '-'}, {r.recomendacion}"
+            for v, r in recientes
+        ]
+        return (delimitar("vacantes_evaluadas", "\n".join(lineas)) if lineas else ""), bool(lineas)
+
+    def ejecutar_efecto(state: ScoutState, accion: ProposedAction, tool: str, args: dict, estado_cv: str) -> dict:
+        """Ejecuta un efecto aprobado con el registro de acciones de C11 (p7-8, p11-12, p16).
+
+        1. Si la acción ya está **confirmada**, no se repite (doble click, rerun).
+        2. Si quedó **intentada** (la app se cayó a mitad), primero se busca el resultado que
+           dejó (el CV guardado con esa clave) y se confirma: no se gasta ni se duplica.
+        3. Si no, se marca el intento, se ejecuta por el registry (policy incluida) y, si salió
+           bien, se confirma. Cada paso queda en la traza (`execution_started`/`_result`).
+
+        Returns:
+            El `ToolResult` como dict (`ok`, `content`, `metadata`).
+        """
+        clave = accion.idempotency_key
+        hecho = deps.repo.accion_ejecutada(clave)
+        if hecho is not None:
+            trace(state, "execution_result", tool=tool, idempotency_key=clave, result="already_confirmed", ok=hecho["ok"])
+            return hecho
+        previo = deps.repo.estado_accion(clave)
+        if previo and previo[0] == "attempted":
+            cv = deps.repo.cv_por_accion(deps.user_id, clave, estado=estado_cv)
+            if cv is not None:
+                recuperado = {"ok": True, "content": f"CV recuperado para {cv.vacante_id} (versión {cv.version}).",
+                              "metadata": {"status": "success", "vacante_id": cv.vacante_id,
+                                           "cv_version": cv.version, "recuperado": True}}
+                deps.repo.registrar_accion(deps.user_id, clave, recuperado)
+                trace(state, "execution_result", tool=tool, idempotency_key=clave, result="recovered", ok=True)
+                return recuperado
+
+        intento = deps.repo.marcar_intento(deps.user_id, clave)
+        trace(state, "execution_started", tool=tool, idempotency_key=clave, attempt=intento)
+        result = deps.registry.run(
+            ToolCall(tool_name=tool, arguments={**args, "clave_accion": clave}),
+            context=contexto_de_ejecucion(state, allow_drafts=True),
+            policy=deps.policy,
+        )
+        trazar_eventos_skill(state)
+        trace(state, "execution_result", tool=tool, idempotency_key=clave, attempt=intento,
+              result="success" if result.ok else "error", ok=result.ok, status=result.metadata.get("status"),
+              error_code=result.metadata.get("error_code"),
+              error=None if result.ok else str(result.metadata.get("error") or result.content)[:300])
+        if result.ok:
+            deps.repo.registrar_accion(deps.user_id, clave, result.model_dump())
+        return result.model_dump()
+
+    def revalidar_vacante(state: ScoutState, vacante_id: str) -> str | None:
+        """Antes de gastar en generar el CV, confirma que la vacante sigue abierta.
+
+        La memoria no es ground truth (C10): lo que se guardó al buscar pudo cambiar. Un 404/410
+        es evidencia de cierre: se marca cerrada y no se genera. Una falla de red **no** es
+        evidencia de cierre: se registra y se sigue.
+
+        Returns:
+            El motivo para no generar, o `None` si se puede seguir.
+        """
+        vacante = deps.repo.obtener_vacante(vacante_id)
+        if deps.fetcher is None or vacante is None:
+            return None
+        if vacante.fuente in FUENTES_SIN_DETALLE:
+            trace(state, "revalidation_skipped", vacante_id=vacante_id, reason=f"{vacante.fuente} no permite leer la página")
+            return None
+        detalle = deps.fetcher.leer(vacante.id, vacante.url)
+        if detalle.error_code == "vacante_cerrada":
+            deps.repo.guardar_vacante(vacante.model_copy(update={"cerrada": True}))
+            trace(state, "vacancy_closed", vacante_id=vacante_id)
+            return f"La vacante {vacante.titulo} · {vacante.empresa} ya no está publicada: no generé el CV."
+        trace(state, "revalidation", vacante_id=vacante_id, ok=detalle.ok, error_code=detalle.error_code)
+        return None
+
+    def costo_del_pedido(state: ScoutState) -> float:
+        return costo_usd(state.get("input_tokens", 0), state.get("output_tokens", 0),
+                         input_usd_per_million=deps.input_usd_per_million,
+                         output_usd_per_million=deps.output_usd_per_million)
+
+    def analisis_agotados(state: ScoutState) -> bool:
+        """¿Se usaron todos los análisis profundos del pedido? Cuenta los que se ejecutaron."""
+        hechos = sum(
+            1 for o in state.get("observaciones", [])
+            if o["tool"] == "analizar_vacante_profundo" and (o.get("metadata") or {}).get("authorized")
+        )
+        return hechos >= deps.max_analisis_profundos
+
+    def observacion(tool: str, ok: bool, content: str, metadata: dict | None = None) -> dict:
+        """Observación compacta para el state (C11 p5-6: State chico; el detalle va a la traza).
+
+        El checkpointer copia el state en cada paso: se guardan solo los ids y campos que leen
+        los deciders y el grafo. La metadata completa de la tool queda en el evento
+        `observation` de la traza y los datos de dominio en el repo.
+        """
+        metadata = metadata or {}
+        compacta = {clave: metadata[clave] for clave in _METADATA_EN_STATE if clave in metadata}
+        if "resultados" in metadata:
+            compacta["resultados"] = [
+                {clave: r.get(clave) for clave in ("vacante_id", "status", "fit", "recomendacion", "falta_info")}
+                for r in metadata["resultados"]
+            ]
+        return {"tool": tool, "ok": ok, "content": content, "metadata": compacta}
+
+    # -- 1. Preparación (C10) ---------------------------------------------
+
+    def preparar(state: ScoutState) -> dict:
+        perfil = deps.memory.cargar_perfil()
+        base = {"observaciones": [], "step": 0, "tool_calls": 0, "firmas": [], "repeticiones": 0,
+                "input_tokens": 0, "output_tokens": 0,
+                "segmento_inicio": time.time(), "cv_advertencias": [], "cv_problemas": [], "cv_sugerencias": []}
+        trace(state, "run_started", objetivo=state["objetivo"])
+        if perfil is None:
+            return {**base, "stop_reason": "sin_perfil",
+                    "answer": "Antes de buscar necesito conocerte: adjuntá tu CV (PDF o DOCX) con el 📎 "
+                              "y confirmá tu perfil."}
+        vencidos = deps.memory.campos_vencidos()
+        if vencidos:
+            return {**base, "stop_reason": "preferencias_vencidas",
+                    "answer": f"Tus preferencias de {', '.join(vencidos)} vencieron: confirmalas antes de buscar."}
+
+        prefs = deps.memory.cargar_preferencias()
+        eleccion = elegir_skill(state)
+        skill = deps.skills.load(eleccion["selected"])
+        trace(state, "skill_selected", skill=skill["name"], version=skill["version"],
+              reason=eleccion["reason"], candidates=eleccion["candidates"])
+        trazar_eventos_skill(state)
+        recientes, hay_evaluadas = vacantes_recientes()
+
+        conversacion = state.get("conversacion") or {}
+        secciones = {
+            "skill_titulo": f"Skill: {skill['name']} (v{skill['version']})",
+            "skill": skill["instructions"],
+            "perfil": json.dumps({
+                "seniority": perfil.seniority,
+                "skills": [s.nombre for s in perfil.skills],
+                "experiencias": [f"{e.rol} en {e.empresa}" for e in perfil.experiencias],
+            }, ensure_ascii=False),
+            "preferencias": prefs.model_dump_json() if prefs else "",
+            "vacantes_evaluadas": recientes,
+            "conversacion_resumen": conversacion.get("resumen", ""),
+            "conversacion_reciente": conversacion.get("reciente", ""),
+        }
+        roles = (prefs.roles_buscados if prefs else []) or [e.rol for e in perfil.experiencias]
+        datos = {"consulta": roles[0] if roles else None, "skill": skill["name"]}
+        return {**base, "secciones": secciones, "datos": datos, "hay_evaluadas": hay_evaluadas}
+
+    def ruta_preparar(state: ScoutState) -> str:
+        if state.get("stop_reason"):
+            return "persistir"
+        return "pedido_explicito" if state.get("pedido_explicito") else "decidir"
+
+    # -- 2. Ejecución: Agent Loop (C9) ------------------------------------
+
+    def decidir(state: ScoutState) -> dict:
+        if state["step"] >= deps.max_steps:
+            return {"stop_reason": "max_steps", "decision": None}
+        if state["tool_calls"] >= deps.max_tool_calls:
+            return {"stop_reason": "budget", "decision": None}
+        if state.get("repeticiones", 0) >= MAX_REPETICIONES:
+            return {"stop_reason": "sin_progreso", "decision": None}
+        if time.time() - state["segmento_inicio"] > deps.timeout_s:
+            return {"stop_reason": "timeout", "decision": None}
+        if deps.max_costo_usd is not None and costo_del_pedido(state) >= deps.max_costo_usd:
+            return {"stop_reason": "presupuesto_costo", "decision": None}
+
+        context = contexto_de_ejecucion(state)
+        declarations = deps.registry.function_declarations(context=context, policy=deps.policy)
+        evaluo = state.get("hay_evaluadas") or any(
+            o["tool"] == "evaluar_fit" and o["ok"] for o in state["observaciones"]
+        )
+        if not evaluo:
+            declarations = [d for d in declarations if d["name"] not in _TOOLS_POST_EVALUACION]
+        if analisis_agotados(state):
+            declarations = [d for d in declarations if d["name"] != "analizar_vacante_profundo"]
+
+        contexto = armar_contexto_agente(
+            secciones=state["secciones"], objetivo=state["objetivo"], observaciones=state["observaciones"],
+        )
+        vista = VistaDecider(
+            objetivo=state["objetivo"],
+            contexto=contexto["text"],
+            observaciones=state["observaciones"],
+            declarations=declarations,
+            datos=state.get("datos", {}),
+        )
+        try:
+            resultado = deps.decider.decide(vista)
+        except LLMError as exc:
+            trace(state, "decision_error", error=str(exc)[:300], error_type=type(exc).__name__)
+            transitorio = isinstance(exc, TransientProviderError)
+            return {"stop_reason": "unrecoverable_error", "decision": None, "answer": (
+                "Gemini está con mucha demanda en este momento (no es un problema tuyo ni de tu pedido). "
+                "Probá de nuevo en un minuto." if transitorio else
+                "No pude continuar por una falla del modelo. Probá de nuevo en un momento.")}
+
+        decision = resultado.decision
+        trace(state, "decision", step=state["step"] + 1, decision=sanitize_for_trace(decision.model_dump()),
+              tools_visibles=[d["name"] for d in declarations], contexto=resumen_para_traza(contexto),
+              input_tokens=resultado.input_tokens, output_tokens=resultado.output_tokens,
+              llamadas_ignoradas=resultado.llamadas_ignoradas)
+        return {
+            "decision": decision.model_dump(),
+            # Los campos de ruteo de una pausa anterior no se arrastran a la próxima ruta.
+            "resultado_hitl": None,
+            "hitl_error": None,
+            "step": state["step"] + 1,
+            "input_tokens": state["input_tokens"] + resultado.input_tokens,
+            "output_tokens": state["output_tokens"] + resultado.output_tokens,
+        }
+
+    def ruta_decidir(state: ScoutState) -> str:
+        decision = state.get("decision")
+        if decision is None or decision["action"] == "final":
+            return "persistir"
+        return "ejecutar_tool"
+
+    def ejecutar_tool(state: ScoutState) -> dict:
+        decision = state["decision"]
+        if decision["tool_name"] == "analizar_vacante_profundo" and analisis_agotados(state):
+            obs = observacion(decision["tool_name"], False,
+                              f"Ya se hicieron los {deps.max_analisis_profundos} análisis profundos de este pedido: "
+                              "decidí con lo que tenés.", {"status": "failed", "error_code": "budget_exhausted"})
+            trace(state, "budget_exhausted", tool=decision["tool_name"], limite=deps.max_analisis_profundos)
+            return {"observaciones": state["observaciones"] + [obs], "pending_action": None}
+        firma = f"{decision['tool_name']}:{canonical_hash(decision['arguments'])}"
+        firmas = state.get("firmas", [])
+        if firma in firmas:
+            # Misma tool con los mismos argumentos: el resultado no va a cambiar. No se
+            # ejecuta otra vez; se le avisa al agente y se cuenta para cortar si insiste.
+            trace(state, "repeated_call", tool=decision["tool_name"], repeticion=state.get("repeticiones", 0) + 1)
+            obs = observacion(decision["tool_name"], False,
+                              "Ya llamaste a esta tool con los mismos argumentos en este pedido: el resultado "
+                              "no va a cambiar. Usá el resultado anterior (por ejemplo, evaluá los ids que "
+                              "devolvió la búsqueda) o respondé al usuario.",
+                              {"status": "failed", "error_code": "repeated_call"})
+            return {"observaciones": state["observaciones"] + [obs], "pending_action": None,
+                    "repeticiones": state.get("repeticiones", 0) + 1}
+        result = deps.registry.run(
+            ToolCall(tool_name=decision["tool_name"], arguments=decision["arguments"]),
+            context=contexto_de_ejecucion(state),
+            policy=deps.policy,
+        )
+        trazar_eventos_skill(state)
+        obs = observacion(decision["tool_name"], result.ok, result.content, result.metadata)
+        trace(state, "observation", tool=decision["tool_name"], ok=result.ok,
+              arguments=sanitize_for_trace(decision["arguments"]), metadata=sanitize_for_trace(result.metadata))
+        nuevas_firmas = firmas + [firma]
+        if decision["tool_name"] == "analizar_vacante_profundo" and result.ok:
+            # Profundizar cambia los datos: volver a evaluar las mismas vacantes es legítimo.
+            nuevas_firmas = [f for f in nuevas_firmas if not f.startswith("evaluar_fit:")]
+        update = {
+            "observaciones": state["observaciones"] + [obs],
+            "firmas": nuevas_firmas,
+            "tool_calls": state["tool_calls"] + 1,
+            "input_tokens": state["input_tokens"] + int(result.metadata.get("input_tokens", 0) or 0),
+            "output_tokens": state["output_tokens"] + int(result.metadata.get("output_tokens", 0) or 0),
+            "pending_action": None,
+        }
+        if decision["tool_name"] == "proponer_adaptar_cv" and result.ok:
+            accion = build_action(
+                tool_name="adaptar_cv",
+                args={"vacante_id": result.metadata["vacante_id"]},
+                rationale=result.metadata["motivo"],
+                evidence_used=[f"fit {result.metadata.get('fit')}"],
+                risk_level="medium",
+            )
+            update["pending_action"] = accion.model_dump()
+            trace(state, "approval_requested", action_id=accion.action_id, proposal_version=accion.version,
+                  args_hash=accion.args_hash, tool=accion.tool_name)
+        return update
+
+    def ruta_ejecutar(state: ScoutState) -> str:
+        return "aprobar_intencion" if state.get("pending_action") else "decidir"
+
+    # -- HITL 1: aprobar la intención (C11) --------------------------------
+
+    def pedido_explicito(state: ScoutState) -> dict:
+        """El usuario pidió adaptar el CV: el pedido explícito cuenta como la decisión humana."""
+        accion = build_action(
+            tool_name="adaptar_cv",
+            args={"vacante_id": state["pedido_explicito"]},
+            rationale="Pedido explícito del usuario",
+            risk_level="medium",
+        )
+        trace(state, "human_decision", decision="approve", origin="explicit_request",
+              action_id=accion.action_id, proposal_version=accion.version, args_hash=accion.args_hash)
+        return {"pending_action": accion.model_dump(), "resultado_hitl": "approved"}
+
+    def aprobar_intencion(state: ScoutState) -> dict:
+        accion = ProposedAction(**state["pending_action"])
+        vacante = deps.repo.obtener_vacante(accion.args["vacante_id"])
+        evaluacion = deps.repo.ultima_evaluacion(deps.user_id, accion.args["vacante_id"])
+        # Nada con efectos antes del interrupt: este bloque se re-ejecuta al reanudar.
+        respuesta = interrupt({
+            "tipo": "aprobar_intencion",
+            "accion": accion.model_dump(),
+            "vacante": {
+                "id": vacante.id, "titulo": vacante.titulo, "empresa": vacante.empresa, "url": vacante.url,
+            } if vacante else None,
+            "evaluacion": evaluacion.model_dump(mode="json") if evaluacion else None,
+            "error": state.get("hitl_error"),
+        })
+        try:
+            outcome = apply_human_decision(accion, respuesta, editable_fields=set())
+        except (DecisionMismatchError, ValidationError, ValueError) as exc:
+            return {"hitl_error": str(exc)[:200], "resultado_hitl": "invalida"}
+        trace(state, "human_decision", decision=outcome.decision.decision, actor=outcome.decision.actor,
+              action_id=accion.action_id, proposal_version=accion.version, comment=outcome.decision.comment)
+        return {"resultado_hitl": outcome.status, "hitl_error": None, "segmento_inicio": time.time(),
+                "datos": {**state.get("datos", {}), "comentario": outcome.decision.comment}}
+
+    def ruta_aprobar(state: ScoutState) -> str:
+        return {"approved": "policy_intencion", "rejected": "rechazar_propuesta"}.get(
+            state["resultado_hitl"], "aprobar_intencion"
+        )
+
+    def rechazar_propuesta(state: ScoutState) -> dict:
+        vacante_id = state["pending_action"]["args"]["vacante_id"]
+        comentario = state.get("datos", {}).get("comentario") or None
+        deps.repo.marcar_rechazada(deps.user_id, vacante_id, comentario)
+        obs = observacion("proponer_adaptar_cv", False,
+                          f"El usuario rechazó adaptar el CV para {vacante_id}" + (f": {comentario}" if comentario else "."),
+                          {"vacante_id": vacante_id, "rechazada": True})
+        return {"observaciones": state["observaciones"] + [obs], "pending_action": None}
+
+    def policy_intencion(state: ScoutState) -> dict:
+        """Aprobar no es ejecutar: la policy vuelve a autorizar la llamada concreta."""
+        accion = ProposedAction(**state["pending_action"])
+        tool = deps.registry.tools["adaptar_cv"]
+        context = contexto_de_ejecucion(state, allow_drafts=True)
+        denial = deps.policy.authorize(context, tool, accion.args)
+        if denial:
+            trace(state, "policy_denied", action_id=accion.action_id, reason=denial)
+            obs = observacion("adaptar_cv", False, f"No se pudo adaptar el CV: {denial}", {"vacante_id": accion.args["vacante_id"]})
+            return {"observaciones": state["observaciones"] + [obs], "pending_action": None, "resultado_hitl": "denegada"}
+        trace(state, "policy_authorized", action_id=accion.action_id, args_hash=accion.args_hash)
+        cerrada = revalidar_vacante(state, accion.args["vacante_id"])
+        if cerrada:
+            obs = observacion("adaptar_cv", False, cerrada, {"vacante_id": accion.args["vacante_id"]})
+            return {"observaciones": state["observaciones"] + [obs], "pending_action": None, "resultado_hitl": "denegada"}
+        return {"resultado_hitl": "autorizada"}
+
+    def ruta_policy_intencion(state: ScoutState) -> str:
+        if state["resultado_hitl"] == "autorizada":
+            return "generar_cv"
+        return "persistir" if state.get("pedido_explicito") else "decidir"
+
+    def generar_cv(state: ScoutState) -> dict:
+        accion = ProposedAction(**state["pending_action"])
+        vacante_id = accion.args["vacante_id"]
+        registrado = ejecutar_efecto(state, accion, "adaptar_cv", {"vacante_id": vacante_id}, "borrador")
+        metadata = registrado["metadata"]
+        update = {
+            "input_tokens": state["input_tokens"] + int(metadata.get("input_tokens", 0) or 0),
+            "output_tokens": state["output_tokens"] + int(metadata.get("output_tokens", 0) or 0),
+        }
+        if not registrado["ok"]:
+            obs = observacion("adaptar_cv", False, registrado["content"], metadata)
+            return {**update, "observaciones": state["observaciones"] + [obs], "pending_action": None, "cv_action": None}
+
+        borrador = deps.repo.ultimo_cv(deps.user_id, vacante_id, estado="borrador")
+        cv_accion = build_action(
+            tool_name="guardar_cv",
+            args={"vacante_id": vacante_id, "version": borrador.version, "contenido": borrador.contenido},
+            rationale="CV adaptado listo para tu revisión",
+            evidence_used=metadata.get("problemas_pendientes", []),
+            risk_level="medium",
+        )
+        trace(state, "cv_generated", vacante_id=vacante_id, version=borrador.version,
+              vueltas=metadata.get("vueltas"), problemas_pendientes=len(metadata.get("problemas_pendientes", [])))
+        return {**update, "cv_action": cv_accion.model_dump(), "cv_diff": None,
+                "cv_advertencias": metadata.get("avisos", []),
+                "cv_problemas": metadata.get("problemas_pendientes", []),
+                "cv_sugerencias": metadata.get("sugerencias", [])}
+
+    def ruta_generar(state: ScoutState) -> str:
+        if state.get("cv_action"):
+            return "revisar_cv"
+        return "persistir" if state.get("pedido_explicito") else "decidir"
+
+    # -- HITL 2: revisar el CV generado (C11) -------------------------------
+
+    def revisar_cv(state: ScoutState) -> dict:
+        accion = ProposedAction(**state["cv_action"])
+        respuesta = interrupt({
+            "tipo": "revisar_cv",
+            "accion": accion.model_dump(),
+            "problemas_pendientes": state.get("cv_problemas", []),
+            "sugerencias": state.get("cv_sugerencias", []),
+            "advertencias": state.get("cv_advertencias", []),
+            # Qué cambió en la última edición del usuario (None si no editó).
+            "diff": (state.get("cv_diff") or {}).get("texto"),
+            "error": state.get("hitl_error"),
+        })
+        try:
+            outcome = apply_human_decision(accion, respuesta, editable_fields={"contenido"})
+        except (DecisionMismatchError, ValidationError, ValueError) as exc:
+            return {"hitl_error": str(exc)[:200], "resultado_hitl": "invalida"}
+        trace(state, "human_decision", decision=outcome.decision.decision, actor=outcome.decision.actor,
+              action_id=accion.action_id, proposal_version=accion.version, comment=outcome.decision.comment)
+        diff = (
+            diff_de_edicion(accion.args["contenido"], outcome.action.args["contenido"], accion.version)
+            if outcome.status == "edited" else None
+        )
+        return {"resultado_hitl": outcome.status, "cv_action": outcome.action.model_dump(), "cv_diff": diff,
+                "hitl_error": None, "segmento_inicio": time.time()}
+
+    def ruta_revisar(state: ScoutState) -> str:
+        return {"approved": "guardar_cv", "edited": "validar_edicion", "rejected": "descartar_cv"}.get(
+            state["resultado_hitl"], "revisar_cv"
+        )
+
+    def validar_edicion_nodo(state: ScoutState) -> dict:
+        """La edición del usuario se valida solo para avisar: no se bloquea ni se regenera."""
+        accion = ProposedAction(**state["cv_action"])
+        advertencias = validar_edicion(accion.args["contenido"], deps.memory.cargar_perfil(),
+                                       deps.repo.obtener_vacante(accion.args["vacante_id"]))
+        diff = state.get("cv_diff") or {}
+        trace(state, "proposal_edited", action_id=accion.action_id, new_version=accion.version,
+              advertencias=len(advertencias), lineas_agregadas=diff.get("agregadas", 0),
+              lineas_quitadas=diff.get("quitadas", 0))
+        return {"cv_advertencias": advertencias, "cv_problemas": [], "cv_sugerencias": []}
+
+    def descartar_cv(state: ScoutState) -> dict:
+        accion = ProposedAction(**state["cv_action"])
+        borrador = deps.repo.ultimo_cv(deps.user_id, accion.args["vacante_id"], estado="borrador")
+        if borrador:
+            deps.repo.guardar_cv(deps.user_id, borrador, estado="descartado")
+        obs = observacion("adaptar_cv", False, f"El usuario descartó el CV para {accion.args['vacante_id']}.",
+                          {"vacante_id": accion.args["vacante_id"]})
+        return {"observaciones": state["observaciones"] + [obs], "cv_action": None, "pending_action": None}
+
+    def guardar_cv(state: ScoutState) -> dict:
+        """Efecto del HITL 2: la tool `guardar_cv` pasa por el registry y la policy (C9, C11)."""
+        accion = ProposedAction(**state["cv_action"])
+        vacante_id = accion.args["vacante_id"]
+        ya_estaba = deps.repo.accion_ejecutada(accion.idempotency_key) is not None
+        result = ejecutar_efecto(state, accion, "guardar_cv", {
+            "vacante_id": vacante_id, "contenido": accion.args["contenido"], "version_propuesta": accion.version,
+        }, "final")
+        if not result["ok"]:
+            obs = observacion("guardar_cv", False, f"No se pudo guardar el CV: {result['content']}",
+                              {"vacante_id": vacante_id})
+            return {"observaciones": state["observaciones"] + [obs], "cv_action": None, "pending_action": None}
+        if not ya_estaba:
+            trace(state, "cv_saved", vacante_id=vacante_id, action_id=accion.action_id,
+                  proposal_version=accion.version, cv_version=result["metadata"].get("cv_version"))
+        obs = observacion("guardar_cv", True,
+                          f"El usuario aprobó el CV adaptado para {vacante_id}: listo para descargar. "
+                          "Su perfil y su CV original no cambian. No se envió ninguna postulación: "
+                          "postularse lo hace el usuario.",
+                          {"vacante_id": vacante_id, "cv_final": True, "decision_usuario": True})
+        return {"observaciones": state["observaciones"] + [obs], "cv_action": None, "pending_action": None}
+
+    def ruta_post_cv(state: ScoutState) -> str:
+        return "persistir" if state.get("pedido_explicito") else "decidir"
+
+    # -- 3. Persistencia (C10) ---------------------------------------------
+
+    def persistir(state: ScoutState) -> dict:
+        decision = state.get("decision") or {}
+        answer = state.get("answer") or decision.get("final_answer")
+        stop_reason = state.get("stop_reason") or ("final_answer" if decision.get("action") == "final" else "completed")
+        observaciones = state.get("observaciones") or []
+        if not answer and state.get("pedido_explicito") and observaciones:
+            # En un pedido explícito, la respuesta es cómo terminó esa acción (incluido el motivo si falló).
+            answer = observaciones[-1]["content"]
+        if not answer:
+            answer = {
+                "max_steps": "Llegué al máximo de pasos de este pedido. Te dejo lo que encontré hasta acá.",
+                "budget": "Llegué al máximo de herramientas por pedido. Te dejo lo que encontré hasta acá.",
+                "timeout": "Se acabó el tiempo de este pedido. Te dejo lo que encontré hasta acá.",
+                "sin_progreso": "Me trabé repitiendo el mismo paso, así que corté acá. Probá reformular el pedido.",
+                "presupuesto_costo": "Llegué al costo máximo de este pedido. Te dejo lo que encontré hasta acá.",
+            }.get(stop_reason, "Listo.")
+        trace(state, "run_completed", stop_reason=stop_reason, steps=state.get("step", 0),
+              tool_calls=state.get("tool_calls", 0), input_tokens=state.get("input_tokens", 0),
+              output_tokens=state.get("output_tokens", 0), costo_usd=costo_del_pedido(state))
+        return {"answer": answer, "stop_reason": stop_reason}
+
+    builder = StateGraph(ScoutState)
+    for nombre, nodo in [
+        ("preparar", preparar), ("decidir", decidir), ("ejecutar_tool", ejecutar_tool),
+        ("pedido_explicito", pedido_explicito), ("aprobar_intencion", aprobar_intencion),
+        ("rechazar_propuesta", rechazar_propuesta), ("policy_intencion", policy_intencion),
+        ("generar_cv", generar_cv), ("revisar_cv", revisar_cv), ("validar_edicion", validar_edicion_nodo),
+        ("descartar_cv", descartar_cv), ("guardar_cv", guardar_cv), ("persistir", persistir),
+    ]:
+        builder.add_node(nombre, nodo)
+
+    builder.add_edge(START, "preparar")
+    builder.add_conditional_edges("preparar", ruta_preparar, ["persistir", "pedido_explicito", "decidir"])
+    builder.add_conditional_edges("decidir", ruta_decidir, ["persistir", "ejecutar_tool"])
+    builder.add_conditional_edges("ejecutar_tool", ruta_ejecutar, ["aprobar_intencion", "decidir"])
+    builder.add_edge("pedido_explicito", "policy_intencion")
+    builder.add_conditional_edges("aprobar_intencion", ruta_aprobar,
+                                  ["policy_intencion", "rechazar_propuesta", "aprobar_intencion"])
+    builder.add_edge("rechazar_propuesta", "decidir")
+    builder.add_conditional_edges("policy_intencion", ruta_policy_intencion, ["generar_cv", "decidir", "persistir"])
+    builder.add_conditional_edges("generar_cv", ruta_generar, ["revisar_cv", "decidir", "persistir"])
+    builder.add_conditional_edges("revisar_cv", ruta_revisar,
+                                  ["guardar_cv", "validar_edicion", "descartar_cv", "revisar_cv"])
+    builder.add_edge("validar_edicion", "revisar_cv")
+    builder.add_conditional_edges("descartar_cv", ruta_post_cv, ["decidir", "persistir"])
+    builder.add_conditional_edges("guardar_cv", ruta_post_cv, ["decidir", "persistir"])
+    builder.add_edge("persistir", END)
+
+    return builder.compile(checkpointer=checkpointer)

@@ -1,0 +1,24 @@
+# Secretos: nunca se versionan. Usar .env.example como plantilla.
+.env
+.env.*
+!.env.example
+
+# Datos generados en runtime (memoria, checkpoints, trazas, CV generados).
+data/*.sqlite
+data/*.sqlite-*
+data/*.jsonl
+data/cvs/
+artifacts/
+
+# Documentos de la cátedra (la consigna no se publica en el repo).
+docs/*.pdf
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+env/
+
+# Sistema
+.DS_Store
