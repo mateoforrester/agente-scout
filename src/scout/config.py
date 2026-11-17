@@ -13,6 +13,9 @@ from typing import Literal
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# Carpeta `scout/` (la raíz del proyecto).
+RAIZ_PROYECTO = Path(__file__).resolve().parents[2]
+
 
 class ScoutSettings(BaseSettings):
     """Configuración de la aplicación, leída de variables de entorno o de un `.env`."""
@@ -66,6 +69,16 @@ class ScoutSettings(BaseSettings):
     # Un pedido completo medido con Gemini Flash Lite (buscar, evaluar 10, proponer, generar
     # y guardar el CV) costó ~USD 0,03 (67.000 tokens de entrada).
     scout_max_costo_usd_por_run: float = Field(default=0.10, gt=0)
+
+    @model_validator(mode="after")
+    def _anclar_datos(self) -> "ScoutSettings":
+        """Una ruta relativa (`data`) es relativa al proyecto, no a la carpeta desde donde se corre.
+
+        Si no, levantar la API desde otra carpeta usaría otra base y el perfil "desaparecería".
+        """
+        if not self.scout_data_dir.is_absolute():
+            self.scout_data_dir = RAIZ_PROYECTO / self.scout_data_dir
+        return self
 
     @model_validator(mode="after")
     def _validar_modo_vivo(self) -> "ScoutSettings":

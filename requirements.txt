@@ -27,3 +27,4 @@ reportlab>=4.0,<6.0
 # API HTTP (C14): FastAPI + Uvicorn; httpx (arriba) también lo usa el TestClient de los tests
 fastapi>=0.115,<1.0
 uvicorn>=0.30,<1.0
+python-multipart>=0.0.9,<1.0   # subir el CV a la API (multipart)

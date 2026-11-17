@@ -438,6 +438,19 @@ class VacancyRepo:
             for r in reversed(rows)
         ]
 
+    def mensaje(self, user_id: str, mensaje_id: int, *, conv_id: str | None = None) -> dict | None:
+        """Un mensaje del chat por id (del usuario y, si se indica, de esa conversación)."""
+        filtro, params = ("AND conv_id=?", [conv_id]) if conv_id else ("", [])
+        with self._connection() as conn:
+            r = conn.execute(
+                "SELECT mensaje_id, role, content, run_id, tipo, datos_json FROM mensajes "
+                f"WHERE user_id=? AND mensaje_id=? {filtro}", (user_id, mensaje_id, *params),
+            ).fetchone()
+        if r is None:
+            return None
+        return {"id": r["mensaje_id"], "role": r["role"], "content": r["content"], "run_id": r["run_id"],
+                "tipo": r["tipo"], "datos": json.loads(r["datos_json"]) if r["datos_json"] else None}
+
     def thread_de(self, run_id: str) -> str | None:
         """Thread del checkpointer que ejecuta un pedido."""
         with self._connection() as conn:

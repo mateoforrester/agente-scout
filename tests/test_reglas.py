@@ -9,7 +9,7 @@ import json
 
 import pytest
 
-from scout.agent import AgentDecision, ScoutAgent, ScriptedDecider
+from scout.agent import ScoutAgent, ScriptedDecider
 from scout.chat import Conversacion
 from scout.config import ScoutSettings
 from scout.demo import perfil_demo, proveedor_demo

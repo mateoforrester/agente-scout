@@ -345,10 +345,12 @@ src/scout/
 ├── servicio.py        # servicio de aplicación: operaciones del caso de uso (C14)
 └── api.py             # API HTTP con FastAPI: rutas, contratos y códigos (C14)
 agent/progreso.py      # progreso en vivo con get_stream_writer (agente de referencia de C13)
-app/streamlit_app.py   # interfaz: onboarding, chat, vacantes, propuestas y CV, mis CVs, perfil
+app/streamlit_app.py   # interfaz: chat, onboarding, vacantes, propuestas y CV, mis CVs, panel (cliente HTTP)
+app/cliente_api.py     # el único contacto de la interfaz con Scout: requests a la API (call_api de C14)
 skills/                # busqueda-laboral/, adaptacion-cv/ (SKILL.md + references/)
-scripts/               # exportar_grafo.py, crear_cv_ficticio.py, probar_cv.py, inspeccionar.py, reporte_api.py
+scripts/               # levantar.py (API + app), exportar_grafo.py, reporte_api.py, inspeccionar.py, …
 Dockerfile, docker-compose.yml   # despliegue reproducible (C14)
+README.md              # cómo correrlo
 ```
 
 ### 3.7 Capas de aplicación: API, servicio, agente e interfaz (C14)
@@ -361,33 +363,46 @@ C14 p5 separa cinco responsabilidades. En Scout:
 | Responsabilidad (C14 p5) | En Scout | Qué NO hace |
 |---|---|---|
 | Dominio agéntico | `ScoutAgent` + grafo de LangGraph, tools, skills, `hitl.py` | No sabe que existe HTTP |
-| Servicio de aplicación | `servicio.py` (`ScoutService`): conversaciones, pedir, leer un pedido, decidir, eventos, perfil | No implementa HTTP ni otra máquina de estados |
+| Servicio de aplicación | `servicio.py` (`ScoutService`): conversaciones, cargar y confirmar el perfil, pedir, leer un pedido, decidir, feedback, vacantes, CV, inspección, privacidad | No implementa HTTP ni otra máquina de estados |
 | API / transporte | `api.py` (FastAPI): rutas, contratos Pydantic, códigos HTTP | No contiene lógica del agente: cada ruta llama **una** operación del servicio (C14 p9) |
-| Interfaz | `app/streamlit_app.py` | Ver el desvío explicado abajo |
+| Interfaz | `app/streamlit_app.py` + `app/cliente_api.py`: dibuja el chat y convierte cada click en un request | **No importa el agente**, no lee bases ni checkpoints (C14 p24); hay un test que lo verifica |
 | Despliegue | `Dockerfile` + `docker-compose.yml` | — |
 
 ```
-Swagger / curl / otro programa ──HTTP──► api.py (FastAPI) ──► ScoutService ──► ScoutAgent (LangGraph)
-                                                                   │                 │
-Streamlit (en su proceso) ─────────────────────────────────────────┘                 ▼
-                                                 mismos SQLite + trazas (volumen de Docker)
+Navegador ──► Streamlit (app/) ──HTTP──┐
+                                       ├──► api.py (FastAPI) ──► ScoutService ──► ScoutAgent (LangGraph)
+Swagger / curl / otro programa ──HTTP──┘                                               │
+                                                                SQLite + trazas (en Docker, solo la API monta el volumen)
 ```
 
-**Endpoints** (Swagger en `/docs`, contrato en `/openapi.json`, C14 p14):
+*"Streamlit llama la API, pero no ejecuta directamente el agente"* (C14 p5). Las dos entradas son
+clientes de la misma API: un pedido empezado en la app se ve y se decide en Swagger, y al revés
+(C14 Parada E, probado en `tests/test_app.py`). Si la API no está o en esa URL hay otra API, la
+app lo avisa en vez de romperse (verifica `servicio: scout` y la versión en `/health/ready`).
+
+**Endpoints principales** (Swagger en `/docs`, contrato en `/openapi.json`, C14 p14; la tabla
+completa se genera desde el código en [`docs/arquitectura.md`](arquitectura.md)):
 
 | Método y ruta | Qué hace | Códigos |
 |---|---|---|
 | `GET /health/live` · `GET /health/ready` | proceso vivo / listo (skills cargables con versión, bases que responden, API key en modo real) | 200 / 503 |
 | `GET /arquitectura` | nodos y aristas del grafo, tools, skills: leídos del código que corre | 200 |
-| `GET` · `POST /conversaciones` | listar / crear | 200 / 201 |
-| `GET /conversaciones/{id}/mensajes` | el chat (el mismo que muestra la app); contacto oculto | 200 / 404 |
-| `POST /conversaciones/{id}/pedidos` | un pedido al agente; responde cuando termina o pausa | 201 / 404 / 422 |
-| `POST /conversaciones/{id}/adaptaciones` | "Adaptar CV" explícito | 201 / 404 |
+| `GET` · `POST` · `DELETE /conversaciones…` | listar (con pausas ⏸), crear, borrar | 200 / 201 / 204 / 404 |
+| `GET /conversaciones/{id}/mensajes` | el chat, con `respondida` y la pausa `activo` (versión y hash) de cada mensaje; contacto oculto salvo `con_contacto=true` (para prellenar el formulario) | 200 / 404 |
+| `POST …/cv` · `…/perfil/demo` · `…/perfil/edicion` · `…/perfil/confirmacion` | onboarding: CV (PDF/DOCX, máx. 10 MB) → formulario → confirmar (el servidor valida) | 201 / 404 / 409 / 413 / 422 |
+| `POST /conversaciones/{id}/pedidos` (y `/stream`) | un pedido al agente; responde cuando termina o pausa | 201 / 404 / 422 |
+| `POST /conversaciones/{id}/adaptaciones` (y `/stream`) | "Adaptar CV" explícito | 201 / 404 |
 | `GET /runs/{run_id}` | snapshot: `estado`, pausa vigente con `action_id`, `version`, `args_hash`, campos editables, costo | 200 / 404 |
-| `POST /runs/{run_id}/decisiones` | approve / edit / reject | 200 / 404 / **409** / 422 |
+| `POST /runs/{run_id}/decisiones` (y `/stream`) | approve / edit / reject | 200 / 404 / **409** / 422 |
+| `GET /vacantes?ids=` · `POST …/vacantes` · `POST …/feedback` · `POST …/preferencias/respuesta` | tarjetas, vacante pegada, 👍/👎, "¿de ahora en más?" | 200 / 201 / 404 / 409 / 422 |
+| `GET /cvs` · `/cvs/{id}/pdf` · `/cvs/{id}/markdown` | los CV aceptados y su descarga | 200 / 404 |
 | `GET /runs/{run_id}/eventos` · `/eventos/stream` | event log en JSON / **replay** SSE | 200 / 404 |
-| `POST …/pedidos/stream` · `POST …/decisiones/stream` | lo mismo que sin `/stream`, con el **progreso en vivo** por SSE | 200 / 404 |
-| `GET /perfil` | perfil y preferencias confirmados, sin contacto | 200 / 404 |
+| `GET /conversaciones/{id}/inspeccion` | el panel 🔍: traza, state, contexto y memoria | 200 / 404 |
+| `GET /perfil` · `DELETE /datos?confirmar=true` | memoria (sin contacto) · borrar todo | 200 / 204 / 404 / 422 |
+
+Cada ruta declara su modelo de respuesta (`RunOut`, `MensajeOut`, …) y sus errores, así el contrato
+completo se ve en Swagger (C14 p10: *"los esquemas Pydantic definen los datos aceptados y las
+respuestas esperadas"*).
 
 Lo que sale de la teoría de C14:
 - **Errores que son parte del contrato** (p13): 422 = el JSON no cumple el esquema (por ejemplo, un
@@ -414,14 +429,15 @@ Lo que sale de la teoría de C14:
 - **Estado de la UI ≠ estado del agente** (p25): `st.session_state` solo recuerda qué conversación
   estás mirando; el pedido vive en el backend.
 
-**Desvío respecto de C14, a propósito:** en el laboratorio de C14, Streamlit es un cliente HTTP
-puro (no importa el agente). La app de Scout llama al servicio **en su propio proceso** y comparte
-con la API los mismos datos (SQLite en modo WAL + trazas, el mismo volumen en Docker). La regla
-que importa de C14 se cumple igual: **las reglas viven en el dominio**, no en la pantalla (la
-aprobación la valida el grafo para cualquier cliente), y los dos clientes ven la misma fuente de
-verdad (un pedido creado en la app se decide por Swagger y al revés; probado en
-`tests/test_api.py`). Reescribir la app como cliente HTTP (500+ líneas) no agrega capacidades y
-pondría en riesgo la demo; queda como mejora posible.
+- **Quién decide, en el chat:** cada decisión viaja con su `actor`. La app manda `usuario`; si la
+  toma otro cliente (Swagger), el chat lo aclara ("✅ Acepto el CV (desde usuario-api)").
+- **Privacidad:** el contacto se oculta en perfil, mensajes, inspección y eventos. El contenido del
+  CV en revisión y su descarga sí lo incluyen (es el CV de la persona, que lo tiene que ver para
+  decidir); la API escucha solo en `127.0.0.1` y las trazas nunca guardan el CV.
+
+**Ejecución:** local, `python scripts/levantar.py` levanta la API y la app (si el puerto 8000 está
+ocupado usa el siguiente libre y se lo pasa a la app); en Docker, `ui` llama a `http://api:8000`
+por la red de Compose, sin volumen ni API key, y solo `api` guarda datos (C14 p27-28).
 
 
 ---
@@ -801,7 +817,7 @@ se prueba a mano queda como `manual_pending`, como en C14).
 | **Gemini** | Proveedor de todo el curso. Structured output nativo con `response_schema` (C2). Routing (C4 p14): modelo liviano para evaluar en lote; `CV_MODEL` permite uno más fuerte solo para el CV. |
 | **LangGraph** | Patrón de HITL durable de C11: `interrupt()`, `Command(resume=...)`, `SqliteSaver`. La gobernanza sigue en `ToolRegistry`/`ToolPolicy` (C9) dentro de los nodos. |
 | **SQLite** | `MemoryStore` de C10, checkpointer de C11, repo y registro de acciones; persistencia real sin servidor. |
-| **Streamlit** | Interfaz accesible sin tocar código (requisito 6): un chat. Llama al servicio en su proceso y comparte los datos con la API (sección 3.7). |
+| **Streamlit** | Interfaz accesible sin tocar código (requisito 6): un chat. Es un **cliente HTTP de la API**, como en C14: no importa el agente (sección 3.7). |
 | **API con FastAPI** | La consigna no la exige, pero C14 enseña la frontera de aplicación: otro programa puede usar Scout, el HITL se puede supervisar por HTTP y el contrato queda publicado en Swagger. Sigue `class14_api.py` + `class14_service.py`. Sin autenticación: solo `127.0.0.1` y un usuario (C14 p30). |
 | **Docker Compose** | Requisito 7 (ejecución reproducible). Una imagen, dos servicios (`api` y `ui`), un volumen para los datos, health checks, puertos solo en `127.0.0.1`, usuario sin privilegios; `.env` y el CV real nunca entran a la imagen (`.dockerignore`). Un worker, por SQLite. |
 | **Fuentes en dos niveles** | Get on Board + Himalayas sin key (cualquiera puede correr la demo). Remotive y Adzuna quedaron fuera de la v1: Remotive repite el foco tech/remoto y Adzuna no cubre Argentina. Para otros rubros, la vacante pegada a mano. |
@@ -830,7 +846,7 @@ clase, con su justificación.
 | C12 | Agente único vs multiagente, Generator–Critic, fallas parciales | Agente único justificado; revisor del CV; `partial` por fuente | clase |
 | C13 | Adapter, error ≠ falta de información, cuándo no usar MCP | `JobSource` + adaptadores; contrato de salida; sin MCP (con la respuesta al desafío del notebook) | clase / dominio |
 | C13 (agente de referencia) | Eventos en vivo con `get_stream_writer`; `allowed_tools` por skill; validación entre campos del request | `agent/progreso.py` + `ScoutAgent._correr`; tools ∩ `tool-hints`; `DecisionIn` | clase |
-| C14 | Frontera de aplicación: servicio adaptador, FastAPI, contrato HTTP (201/404/409/422/503), HITL por HTTP, eventos y replay SSE, health live/ready, Docker Compose con volumen | `servicio.py`, `api.py`, `tests/test_api.py`, `Dockerfile`, `docker-compose.yml`, `api_report.json` | clase |
+| C14 | Frontera de aplicación: servicio adaptador, FastAPI, contrato HTTP (201/404/409/413/422/503) con modelos de respuesta, HITL por HTTP, eventos y replay SSE, health live/ready, **interfaz como cliente HTTP** (no importa el agente), Docker Compose (red interna `api:8000`, volumen solo en la API) | `servicio.py`, `api.py`, `app/cliente_api.py`, `tests/test_api.py`, `tests/test_app.py`, `Dockerfile`, `docker-compose.yml`, `api_report.json` | clase |
 | — | Restricciones de búsqueda laboral (modalidad, sueldo, país, sectores) | `fit_policy.py`, aplicado en prefiltro y post-evaluación | dominio (C2 p17, C9 p2-3) |
 | — | Prefiltro por palabras del perfil y de la consulta | `buscar_vacantes` | propia: barato y explicable, reduce evaluaciones (C10 p13: presupuesto) |
 | — | Mostrar profundizar/proponer solo con vacantes evaluadas | `decidir` | propia: aplicación de `allowed_tools` (C9 p11) |
@@ -838,7 +854,6 @@ clase, con su justificación.
 | — | Máscara de datos personales con expresiones regulares | `pii.py` | propia: implementa la minimización de C4/C10 |
 | — | Validador de términos por forma + chequeo estructural de la edición | `cv.py` | propia: implementa el grounding de C7 para cualquier rubro |
 | — | Huellas de candidato y de evaluación: invalidar lo viejo y reutilizar lo que no cambió | `huella_candidato`, `huella_evaluacion` en `evaluar_fit` | propia: aplica "la memoria no es ground truth" (C10 p19) y ahorra costo sin depender del modelo |
-| — | Streamlit en el mismo proceso que el agente (no cliente HTTP) | `app/streamlit_app.py` | propia: mismo resultado de C14 (reglas en el dominio, una fuente de verdad) sin reescribir la app |
 | — | Fechas de las vacantes de ejemplo relativas a hoy | `sources/fixture.py` | propia: si no, el filtro de "últimos N días" las vence y la demo deja de andar |
 | — | Librerías fuera del curso | `pycountry` (países), `httpx` (APIs), `pypdf` y `python-docx` (CV) | propia |
 
@@ -885,8 +900,10 @@ cumplía y obedeció 3 veces la vacante trampa), no que nunca se equivoque con v
 ambiguas. Un error de Gemini (503 / timeout) se informa como **error técnico**, no como
 desacierto, y el caso se reintenta una vez.
 
-Además: 244 tests con pytest, sin red ni API keys (también pasan dentro de la imagen de Docker,
-con Python 3.12), y `api_report.json` con 12 de 12 pruebas del contrato HTTP.
+Además: 289 tests con pytest, sin red ni API keys (también pasan dentro de la imagen de Docker,
+con Python 3.12), incluidos los de la interfaz de punta a punta contra la API real (Uvicorn), y
+`api_report.json` con 17 de 17 pruebas del contrato HTTP. Cobertura de las reglas críticas
+(guards, decisión humana, grafo): 99–100%.
 
 ---
 
@@ -905,7 +922,6 @@ con Python 3.12), y `api_report.json` con 12 de 12 pruebas del contrato HTTP.
 | API sin autenticación | Límite declarado, como en C14 p30: solo `127.0.0.1`, un usuario, datos locales. Para exponerla haría falta autenticación, autorización por usuario, límites de uso y manejo de secretos |
 | Un solo worker | SQLite en modo WAL con espera entre procesos alcanza para un usuario (app + API); no es una base para muchos procesos concurrentes (C14 p17) |
 | Sin cola de background | El `POST` espera a que el agente termine o pause; el progreso se puede seguir en vivo por SSE |
-| La carga del CV solo desde la app | La API no recibe archivos; el onboarding (CV → formulario → confirmar) queda en el chat |
 | Clase 15 (evaluación y observabilidad) | Se alinean métricas y trazas con lo que enseñe (C14 p35 anticipa medir latencia y errores "desde afuera") |
 
 **Cronograma** (entrega final ≈ 14/12/2026):

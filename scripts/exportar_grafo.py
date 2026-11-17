@@ -1,7 +1,8 @@
-"""Exporta el diagrama del grafo de LangGraph a `docs/arquitectura.md`.
+"""Exporta la arquitectura a `docs/arquitectura.md`: capas, grafo de LangGraph y endpoints.
 
-El diagrama sale del grafo compilado (`get_graph().draw_mermaid()`), no se dibuja a mano:
-así coincide siempre con la implementación. Se arma en modo offline, sin API key ni red.
+Nada se dibuja a mano: el grafo sale del grafo compilado (`get_graph().draw_mermaid()`) y la
+tabla de endpoints, del contrato OpenAPI de la API (`app.openapi()`). Así coincide siempre con la
+implementación (lo pide la consigna). Se arma en modo offline, sin API key ni red.
 
 Uso (desde `scout/`):
     python scripts/exportar_grafo.py
@@ -24,10 +25,29 @@ from scout.sources.detalle import FixtureDetalleFetcher  # noqa: E402
 
 SALIDA = RAIZ / "docs" / "arquitectura.md"
 
-ENCABEZADO = """# Arquitectura: grafo del agente
+ENCABEZADO = """# Arquitectura de Scout
 
-> Generado por `scripts/exportar_grafo.py` a partir del grafo compilado. No editar a mano:
-> si cambia el grafo, se vuelve a correr el script.
+> Generado por `scripts/exportar_grafo.py` a partir del código (grafo compilado y contrato
+> OpenAPI). No editar a mano: si cambia algo, se vuelve a correr el script.
+
+## Capas (C14 p5)
+
+```mermaid
+graph LR;
+    navegador([Persona en el navegador]) --> ui[Streamlit<br/>app/streamlit_app.py]
+    otro([Swagger / otro programa]) --> api
+    ui -- HTTP --> api[FastAPI<br/>src/scout/api.py]
+    api --> servicio[Servicio de aplicación<br/>src/scout/servicio.py]
+    servicio --> agente[Agente: LangGraph + tools + skills<br/>src/scout/agent/]
+    agente --> datos[(SQLite + trazas<br/>memoria, checkpoints, repo)]
+    agente --> gemini([Gemini])
+    agente --> fuentes([Get on Board / Himalayas])
+```
+
+La interfaz no importa el agente: le habla a la API por HTTP. En Docker, `ui` llama a
+`http://api:8000` y solo `api` monta el volumen de datos.
+
+## Grafo del agente
 
 Etapas de C10 (preparación → ejecución → persistencia) envolviendo el Agent Loop de C9
 (`decidir` ⇄ `ejecutar_tool`) y los dos puntos de aprobación humana de C11:
@@ -49,8 +69,22 @@ def mermaid() -> str:
             agente.close()
 
 
+def endpoints() -> str:
+    """Tabla de endpoints desde el contrato OpenAPI de la API."""
+    from scout.api import app
+
+    filas = ["| Método | Ruta | Qué hace | Respuestas |", "|---|---|---|---|"]
+    for ruta, operaciones in app.openapi()["paths"].items():
+        for metodo, op in operaciones.items():
+            resumen = (op.get("description") or op.get("summary") or "").split("\n")[0]
+            codigos = ", ".join(sorted(op.get("responses", {})))
+            filas.append(f"| {metodo.upper()} | `{ruta}` | {resumen} | {codigos} |")
+    return "\n".join(filas)
+
+
 def main() -> None:
-    SALIDA.write_text(f"{ENCABEZADO}```mermaid\n{mermaid().strip()}\n```\n", encoding="utf-8")
+    SALIDA.write_text(f"{ENCABEZADO}```mermaid\n{mermaid().strip()}\n```\n\n"
+                      f"## Endpoints de la API (desde `/openapi.json`)\n\n{endpoints()}\n", encoding="utf-8")
     print(f"Diagrama exportado en {SALIDA}")
 
 

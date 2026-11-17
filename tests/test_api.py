@@ -5,6 +5,7 @@ levantar un servidor ni usar la red, en modo demo y con los datos en una carpeta
 """
 
 import json
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 import pytest
@@ -127,7 +128,7 @@ def test_dos_clientes_un_agente(cliente):
     assert chat_de_la_app.activo(chat_de_la_app.mensajes()[-1]) is not None
 
     client.post(f"/runs/{run['run_id']}/decisiones", json=_decision(run, "reject", comment="no me interesa"))
-    assert any("desde la API" in m["content"] for m in chat_de_la_app.mensajes())
+    assert any("(desde usuario-api)" in m["content"] for m in chat_de_la_app.mensajes())
     assert chat_de_la_app.activo(next(m for m in chat_de_la_app.mensajes() if m["tipo"] == "propuesta")) is None
 
 
@@ -165,3 +166,178 @@ def test_sin_perfil_404(tmp_path):
     with TestClient(api.app) as client:
         assert client.get("/perfil").status_code == 404
     api.usar_servicio(None)
+
+
+# -- Endpoints que usa la pantalla (C14: la interfaz solo habla HTTP) ---------------------------
+
+CV_FICTICIO = Path(__file__).resolve().parents[1] / "data" / "fixtures" / "cv_ficticio.docx"
+
+
+def test_onboarding_por_http(tmp_path):
+    servicio = _servicio(tmp_path, con_perfil=False)
+    api.usar_servicio(servicio)
+    with TestClient(api.app) as client:
+        conv = client.post("/conversaciones").json()["conv_id"]
+        # Archivo de otro tipo → 422; demasiado grande → 413.
+        assert client.post(f"/conversaciones/{conv}/cv", files={"archivo": ("cv.txt", b"hola", "text/plain")}).status_code == 422
+        grande = b"0" * (10 * 1024 * 1024 + 1)
+        assert client.post(f"/conversaciones/{conv}/cv", files={"archivo": ("cv.pdf", grande, "application/pdf")}).status_code == 413
+
+        r = client.post(f"/conversaciones/{conv}/cv", files={"archivo": ("cv_ficticio.docx", CV_FICTICIO.read_bytes())})
+        assert r.status_code == 201
+        borrador = next(m for m in client.get(f"/conversaciones/{conv}/mensajes").json() if m["tipo"] == "perfil_borrador")
+        assert borrador["respondida"] is False
+
+        # Un formulario que no valida → 422, y no se guarda nada.
+        malo = {"mensaje_id": borrador["id"], "perfil": {"skills": "no es una lista"}, "preferencias": {}}
+        assert client.post(f"/conversaciones/{conv}/perfil/confirmacion", json=malo).status_code == 422
+        assert client.get("/perfil").status_code == 404
+
+        bueno = {"mensaje_id": borrador["id"], "perfil": {**borrador["datos"]["perfil"], "contacto": {"email": "a@example.com"}},
+                 "preferencias": {"pais_residencia": "AR"}}
+        assert client.post(f"/conversaciones/{conv}/perfil/confirmacion", json=bueno).status_code == 200
+        assert client.get("/perfil").json()["perfil"]["contacto"] == "[oculto]"
+        # El mismo formulario no se confirma dos veces (409).
+        assert client.post(f"/conversaciones/{conv}/perfil/confirmacion", json=bueno).status_code == 409
+        # El contacto sale solo si se pide (para prellenar el formulario del perfil).
+        client.post(f"/conversaciones/{conv}/perfil/edicion")
+        assert "a@example.com" not in json.dumps(client.get(f"/conversaciones/{conv}/mensajes").json())
+        assert "a@example.com" in json.dumps(client.get(f"/conversaciones/{conv}/mensajes", params={"con_contacto": True}).json())
+    api.usar_servicio(None)
+
+
+def test_perfil_de_ejemplo_solo_en_demo(cliente):
+    client, servicio = cliente
+    conv = client.post("/conversaciones").json()["conv_id"]
+    assert client.post(f"/conversaciones/{conv}/perfil/demo").status_code == 201
+    servicio.armado.modo_vivo = True  # como si fuera el modo real
+    assert client.post(f"/conversaciones/{conv}/perfil/demo").status_code == 409
+    servicio.armado.modo_vivo = False
+
+
+def test_vacantes_feedback_y_cv_por_http(cliente):
+    client, _ = cliente
+    conv = client.post("/conversaciones").json()["conv_id"]
+    run = client.post(f"/conversaciones/{conv}/pedidos", json={"texto": "buscame algo de atención al cliente"}).json()
+
+    mensajes = client.get(f"/conversaciones/{conv}/mensajes").json()
+    tarjetas = next(m for m in mensajes if m["tipo"] == "vacantes")["datos"]["ids"]
+    vacantes = client.get("/vacantes", params={"ids": ",".join(tarjetas + ["no-existe"])}).json()
+    assert [v["vacante"]["id"] for v in vacantes] == tarjetas and vacantes[0]["evaluacion"]["status"]
+    propuesta = next(m for m in mensajes if m["tipo"] == "propuesta")
+    assert propuesta["activo"]["action_id"] == run["pendiente"]["action_id"]
+
+    # 👎 con un motivo general → pregunta en el chat → "sí" la guarda como preferencia.
+    modalidad = vacantes[0]["vacante"]["modalidad"]
+    motivo = {"remoto": "es remota", "hibrido": "es híbrida", "presencial": "es presencial"}[modalidad]
+    pregunta = client.post(f"/conversaciones/{conv}/feedback",
+                           json={"vacante_id": tarjetas[0], "interes": False, "motivo": f"{motivo}, no me sirve"}).json()
+    assert pregunta["pregunta"]
+    mensaje = next(m for m in client.get(f"/conversaciones/{conv}/mensajes").json() if m["tipo"] == "pregunta_preferencia")
+    assert client.post(f"/conversaciones/{conv}/preferencias/respuesta",
+                       json={"mensaje_id": mensaje["id"], "acepta": True}).status_code == 200
+    assert client.post(f"/conversaciones/{conv}/preferencias/respuesta",
+                       json={"mensaje_id": mensaje["id"], "acepta": True}).status_code == 409
+    assert modalidad not in (client.get("/perfil").json()["preferencias"]["modalidad"] or [modalidad + "-x"])
+    assert client.post(f"/conversaciones/{conv}/feedback",
+                       json={"vacante_id": "no-existe", "interes": True}).status_code == 404
+
+
+def test_cv_final_pdf_y_markdown(cliente):
+    client, _ = cliente
+    conv = client.post("/conversaciones").json()["conv_id"]
+    run = client.post(f"/conversaciones/{conv}/pedidos", json={"texto": "buscame algo de atención al cliente"}).json()
+    cv = client.post(f"/runs/{run['run_id']}/decisiones", json=_decision(run, "approve")).json()
+    client.post(f"/runs/{run['run_id']}/decisiones", json=_decision(cv, "approve"))
+    finales = client.get("/cvs").json()
+    assert len(finales) == 1 and finales[0]["titulo"]
+    pdf = client.get(f"/cvs/{finales[0]['vacante_id']}/pdf")
+    assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
+    assert pdf.headers["content-type"] == "application/pdf"
+    assert client.get(f"/cvs/{finales[0]['vacante_id']}/markdown").text.startswith("#")
+    assert client.get("/cvs/no-existe/pdf").status_code == 404
+
+
+def test_vacante_pegada_por_http(cliente):
+    client, _ = cliente
+    conv = client.post("/conversaciones").json()["conv_id"]
+    assert client.post(f"/conversaciones/{conv}/vacantes", json={"texto": "Busco dev"}).status_code == 422
+    r = client.post(f"/conversaciones/{conv}/vacantes", json={
+        "texto": "Operador/a de atención al cliente. Atención telefónica, chat y CRM. Remoto desde Argentina."})
+    assert r.status_code == 201 and r.json()["fuente"] == "manual"
+    assert client.get(f"/conversaciones/{conv}/mensajes").json()[-1]["tipo"] == "vacantes"
+    assert client.post(f"/conversaciones/{conv}/vacantes", json={"texto": "x" * 20001}).status_code == 422
+
+
+def test_inspeccion_conversaciones_y_borrado(cliente):
+    client, _ = cliente
+    conv = client.post("/conversaciones").json()["conv_id"]
+    vacia = client.get(f"/conversaciones/{conv}/inspeccion").json()
+    assert vacia["run_id"] is None and vacia["memoria"]
+    client.post(f"/conversaciones/{conv}/pedidos", json={"texto": "buscame algo de atención al cliente"})
+    datos = client.get(f"/conversaciones/{conv}/inspeccion").json()
+    assert datos["traza"] and datos["estado"]["proximo_nodo"] == "aprobar_intencion"
+    assert datos["contexto"]["secciones"]
+    assert "example.com" not in json.dumps(datos)
+    assert next(c for c in client.get("/conversaciones").json() if c["conv_id"] == conv)["pendientes"] == 1
+    assert client.post(f"/conversaciones/{conv}/sincronizar").status_code == 200
+
+    otra = client.post("/conversaciones").json()["conv_id"]
+    assert client.delete(f"/conversaciones/{otra}").status_code == 204
+    assert client.delete(f"/conversaciones/{otra}").status_code == 404
+
+    assert client.delete("/datos").status_code == 422  # sin confirmar no borra
+    assert client.delete("/datos", params={"confirmar": True}).status_code == 204
+    assert client.get("/perfil").status_code == 404 and client.get("/conversaciones").json() == []
+
+
+def test_swagger_publica_las_respuestas(cliente):
+    client, _ = cliente
+    contrato = client.get("/openapi.json").json()
+    decisiones = contrato["paths"]["/runs/{run_id}/decisiones"]["post"]["responses"]
+    assert {"200", "404", "409", "422"} <= set(decisiones)
+    assert "RunOut" in json.dumps(decisiones["200"])  # la respuesta tiene esquema, no un dict suelto
+
+
+# R27: la marca "(desde …)" aparece solo si la decisión no la tomó la interfaz de Scout.
+def test_etiqueta_segun_quien_decide(cliente):
+    client, servicio = cliente
+    conv = client.post("/conversaciones").json()["conv_id"]
+    run = client.post(f"/conversaciones/{conv}/pedidos", json={"texto": "buscame algo de atención al cliente"}).json()
+    client.post(f"/runs/{run['run_id']}/decisiones", json={**_decision(run, "approve"), "actor": "usuario"})
+    textos = [m["content"] for m in client.get(f"/conversaciones/{conv}/mensajes").json()]
+    assert "✅ Sí, adaptalo" in textos and not any("(desde" in t for t in textos)
+
+
+# R23: cerrar el servicio espera al pedido en curso (no cierra la base debajo del agente).
+def test_cierre_espera_al_pedido_en_curso(tmp_path):
+    import threading
+    import time
+
+    servicio = _servicio(tmp_path)
+    cerrado = threading.Event()
+    with servicio.lock:  # un "pedido" en curso
+        hilo = threading.Thread(target=lambda: (servicio.close(espera_s=5), cerrado.set()))
+        hilo.start()
+        time.sleep(0.3)
+        assert not cerrado.is_set()  # todavía esperando
+    hilo.join(timeout=5)
+    assert cerrado.is_set()
+
+
+# R17: una carpeta de datos relativa es relativa al proyecto, no a donde se corre el comando.
+def test_datos_relativos_al_proyecto(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    settings = ScoutSettings(scout_data_dir=Path("data"))
+    assert settings.scout_data_dir == Path(__file__).resolve().parents[1] / "data"
+
+
+# R9: en Docker, la interfaz no recibe la configuración (ni la API key) y no monta el volumen.
+def test_compose_ui_sin_secretos_ni_volumen():
+    import yaml
+
+    compose = yaml.safe_load((Path(__file__).resolve().parents[1] / "docker-compose.yml").read_text())
+    ui, api_ = compose["services"]["ui"], compose["services"]["api"]
+    assert "env_file" not in ui and "volumes" not in ui
+    assert ui["environment"]["SCOUT_API_URL"] == "http://api:8000"
+    assert "env_file" in api_ and api_["volumes"] == ["scout_runtime:/app/runtime"]

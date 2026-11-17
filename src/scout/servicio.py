@@ -1,42 +1,61 @@
-"""Servicio de aplicación de Scout: operaciones del caso de uso para cualquier cliente (C14).
+"""Servicio de aplicación de Scout: las operaciones del caso de uso, para cualquier cliente (C14).
 
-Es el **servicio adaptador** de la Clase 14 (`CourseApplication` de `class14_service.py`):
-ofrece operaciones útiles —crear una conversación, pedir, consultar un pedido, decidir, ver
-eventos— y **no implementa HTTP** (eso es `api.py`) ni inventa otra máquina de estados:
+Es el **servicio adaptador** de la Clase 14 (`CourseApplication` de `class14_service.py`): ofrece
+lo que una persona hace con Scout —conversar, cargar el CV, pedir, decidir, dar feedback, bajar
+el CV, inspeccionar— y **no implementa HTTP** (eso es `api.py`) ni inventa otra máquina de estados:
 
 - el agente (`ScoutAgent`) y su grafo de LangGraph deciden y ejecutan (C9-C11);
-- `Conversacion` deja todo como mensajes del chat, así la app de Streamlit ve lo que se hizo
-  por la API (C14 p24: "dos clientes, una única fuente de verdad");
-- las transiciones de aprobación siguen siendo las de `hitl.py` (C11): acá solo se rechaza
-  antes una decisión que ya se sabe obsoleta, para responder 409 (C14 p20).
+- `Conversacion` deja todo como mensajes del chat;
+- las transiciones de aprobación son las de `hitl.py` (C11): acá solo se rechaza antes una
+  decisión que ya se sabe obsoleta, para responder 409 (C14 p20).
 
-Se prueba sin levantar ningún servidor (C14, "Comprobación 2: la capacidad funciona sin API").
+La interfaz (Streamlit) no importa nada de esto: llama a la API, que llama a este servicio
+(C14 p5, p24). Se prueba sin levantar ningún servidor (C14, "Comprobación 2").
 """
 
 from __future__ import annotations
 
+import logging
 import os
+from pathlib import Path
 import threading
 from typing import Any, Callable
 
+from pydantic import ValidationError
+
+from . import inspeccion
 from .app_factory import AgenteArmado, crear_agente
 from .chat import Conversacion
 from .config import ScoutSettings
+from .demo import perfil_demo
+from .exportar import cv_a_pdf
 from .hitl import DecisionMismatchError, HumanDecision, ProposedAction
-from .inspeccion import estado_legible
+from .schemas import Perfil, Preferencias
+from .vacante_manual import VacanteManualError
+
+VERSION = "1.1"
+log = logging.getLogger("scout.servicio")
 
 # Campos que un usuario puede editar en cada pausa (los mismos que acepta el grafo).
 CAMPOS_EDITABLES = {"aprobar_intencion": set(), "revisar_cv": {"contenido"}}
 # Por qué terminó un pedido sin éxito (estado "fallido").
 _STOP_FALLIDO = {"unrecoverable_error"}
+# El actor que usa la interfaz de Scout; cualquier otro (Swagger, otro programa) queda marcado en el chat.
+ACTOR_INTERFAZ = "usuario"
+MAX_CV_BYTES = 10 * 1024 * 1024
+EXTENSIONES_CV = {".pdf", ".docx"}
 
 
 class TransicionInvalidaError(ValueError):
-    """La operación no corresponde al estado del pedido (p. ej. decidir algo que no espera decisión)."""
+    """La operación no corresponde al estado (p. ej. decidir algo que no espera decisión)."""
 
 
 class EntradaInvalidaError(ValueError):
     """El pedido está bien formado pero no se puede aplicar (p. ej. editar un campo no editable)."""
+
+
+class ArchivoGrandeError(ValueError):
+    """El archivo supera el máximo permitido."""
 
 
 class NoListoError(RuntimeError):
@@ -44,7 +63,7 @@ class NoListoError(RuntimeError):
 
 
 def _sin_contacto(mensaje: dict) -> dict:
-    """Los mensajes del perfil llevan el perfil completo: el contacto no sale por la API."""
+    """Los mensajes del formulario del perfil llevan el perfil completo: el contacto se oculta."""
     datos = mensaje.get("datos") or {}
     if mensaje.get("tipo") == "perfil_borrador" and isinstance(datos.get("perfil"), dict):
         perfil = dict(datos["perfil"])
@@ -58,7 +77,7 @@ class ScoutService:
     """Fachada común que usan la API, los tests y los scripts.
 
     Args:
-        settings: Configuración; por defecto se lee del `.env` (mismo modo que la app).
+        settings: Configuración; por defecto se lee del `.env`.
         armado: Agente ya armado (tests); si no se pasa, se crea con `crear_agente`.
     """
 
@@ -72,8 +91,16 @@ class ScoutService:
         # Datos de versiones anteriores sin conversación: se migran una vez, no en un GET (C14 p12).
         self.repo.migrar_sin_conversacion(self.user_id)
 
-    def close(self) -> None:
-        self.agente.close()
+    def close(self, *, espera_s: float = 30.0) -> None:
+        """Cierra las conexiones; antes espera a que termine el pedido en curso (si hay)."""
+        tomado = self.lock.acquire(timeout=espera_s)
+        if not tomado:
+            log.warning("Cierre con un pedido en curso: queda retomable desde su checkpoint")
+        try:
+            self.agente.close()
+        finally:
+            if tomado:
+                self.lock.release()
 
     # -- salud -------------------------------------------------------------
 
@@ -100,7 +127,10 @@ class ScoutService:
             problemas.append("falta GEMINI_API_KEY")
         if problemas:
             raise NoListoError("; ".join(problemas))
-        return {"status": "ready", "modo": self.armado.modo, "skills": skills}
+        # `servicio` y `version` le permiten a la interfaz confirmar que habla con Scout (y no con
+        # otra API que esté en el mismo puerto) y con una versión compatible.
+        return {"status": "ready", "servicio": "scout", "version": VERSION, "modo": self.armado.modo,
+                "skills": skills}
 
     def arquitectura(self) -> dict:
         """Qué hay adentro, leído del código que corre (como `/api/architecture` de `agente_c13`)."""
@@ -119,22 +149,104 @@ class ScoutService:
     # -- conversaciones ----------------------------------------------------
 
     def conversaciones(self) -> list[dict]:
-        return self.repo.listar_conversaciones(self.user_id)
+        """Conversaciones con cuántas pausas esperan una decisión (el ⏸ de la barra lateral)."""
+        return [{**c, "pendientes": len(self.agente.pendientes(conversacion_id=c["conv_id"]))}
+                for c in self.repo.listar_conversaciones(self.user_id)]
 
     def crear_conversacion(self) -> dict:
         with self.lock:
             conv_id = self.repo.crear_conversacion(self.user_id)
         return next(c for c in self.conversaciones() if c["conv_id"] == conv_id)
 
+    def borrar_conversacion(self, conv_id: str) -> None:
+        """Borra el chat y los pedidos; lo que es del usuario (perfil, CV, evaluaciones) queda."""
+        with self.lock:
+            self._conversacion(conv_id)
+            self.repo.borrar_conversacion(self.user_id, conv_id)
+
     def _conversacion(self, conv_id: str) -> Conversacion:
-        if conv_id not in {c["conv_id"] for c in self.conversaciones()}:
+        if conv_id not in {c["conv_id"] for c in self.repo.listar_conversaciones(self.user_id)}:
             raise KeyError(conv_id)
         return Conversacion(self.agente, conv_id)
 
-    def mensajes(self, conv_id: str, *, limite: int = 100) -> list[dict]:
-        """Chat de una conversación. Solo lee: no sincroniza ni migra nada (un GET no cambia estado)."""
+    def sincronizar(self, conv_id: str) -> None:
+        """Publica en el chat las pausas que no tienen su mensaje (p. ej. tras una caída). Escribe: es POST."""
+        with self.lock:
+            self._conversacion(conv_id).sincronizar_pendientes()
+
+    def mensajes(self, conv_id: str, *, limite: int = 100, con_contacto: bool = False) -> list[dict]:
+        """El chat, con lo que la interfaz necesita para dibujarlo. Solo lee (un GET no cambia estado).
+
+        Cada mensaje suma `respondida` (ya tuvo respuesta: sin botones) y `activo` (si es la
+        propuesta o el CV que espera decisión: la pausa con su versión y hash, C14 p18).
+        """
         conversacion = self._conversacion(conv_id)
-        return [_sin_contacto(m) for m in conversacion.mensajes(limite=limite)]
+        mensajes = conversacion.mensajes(limite=limite)
+        respondidas = {(m.get("datos") or {}).get("mensaje_id") for m in mensajes if m["tipo"] == "respondida"}
+        salida = []
+        for m in mensajes:
+            if m["tipo"] == "respondida":
+                continue
+            activo = conversacion.activo(m)
+            m = {**m, "respondida": m["id"] in respondidas, "activo": self._pendiente_publico(activo)}
+            salida.append(m if con_contacto else _sin_contacto(m))
+        return salida
+
+    def _mensaje(self, conv_id: str, mensaje_id: int, tipo: str) -> dict:
+        """El mensaje guardado (nunca uno armado por el cliente), que tiene que estar sin responder."""
+        mensaje = self.repo.mensaje(self.user_id, mensaje_id, conv_id=conv_id)
+        if mensaje is None or mensaje["tipo"] != tipo:
+            raise KeyError(mensaje_id)
+        if Conversacion(self.agente, conv_id).respondida(mensaje):
+            raise TransicionInvalidaError("Ese mensaje ya se respondió")
+        return mensaje
+
+    # -- perfil: CV → borrador → confirmación (Write Gate, C10) -------------------
+
+    def cargar_cv(self, conv_id: str, nombre: str, contenido: bytes) -> None:
+        """CV adjunto: se leen PDF o DOCX de hasta 10 MB; un archivo ilegible queda como mensaje amable."""
+        if Path(nombre).suffix.lower() not in EXTENSIONES_CV:
+            raise EntradaInvalidaError("El CV tiene que ser PDF o DOCX")
+        if len(contenido) > MAX_CV_BYTES:
+            raise ArchivoGrandeError("El CV supera los 10 MB")
+        with self.lock:
+            self._conversacion(conv_id).cargar_cv(nombre, contenido)
+
+    def perfil_de_ejemplo(self, conv_id: str) -> None:
+        """Solo en modo demo: el perfil ficticio, como formulario para revisar y confirmar."""
+        if self.armado.modo_vivo:
+            raise TransicionInvalidaError("El perfil de ejemplo es solo para el modo demo")
+        with self.lock:
+            self._conversacion(conv_id)._borrador(perfil_demo(), "Este es el perfil de ejemplo de la demo: "
+                                                                  "revisalo y confirmá.")
+
+    def editar_perfil(self, conv_id: str) -> None:
+        with self.lock:
+            conversacion = self._conversacion(conv_id)
+            if self.agente.memory.cargar_perfil() is None:
+                raise KeyError("perfil")
+            conversacion.editar_perfil()
+
+    def confirmar_perfil(self, conv_id: str, mensaje_id: int, perfil: dict, preferencias: dict) -> None:
+        """El usuario confirmó el formulario: el servidor valida y recién ahí escribe en la memoria."""
+        with self.lock:
+            conversacion = self._conversacion(conv_id)
+            mensaje = self._mensaje(conv_id, mensaje_id, "perfil_borrador")
+            try:
+                nuevo = Perfil.con_ids(perfil)
+                nuevas = Preferencias.model_validate(preferencias)
+            except (ValidationError, ValueError) as exc:
+                raise EntradaInvalidaError(f"Revisá el formulario: {exc}") from exc
+            conversacion.confirmar_perfil(mensaje, nuevo, nuevas)
+
+    def perfil(self) -> dict:
+        perfil = self.agente.memory.cargar_perfil()
+        if perfil is None:
+            raise KeyError("perfil")
+        preferencias = self.agente.memory.cargar_preferencias()
+        datos: dict[str, Any] = perfil.model_dump(mode="json", exclude={"contacto"})
+        datos["contacto"] = "[oculto]" if perfil.contacto else None
+        return {"perfil": datos, "preferencias": preferencias.model_dump(mode="json") if preferencias else None}
 
     # -- pedidos (runs) ------------------------------------------------------
 
@@ -147,7 +259,7 @@ class ScoutService:
 
     def adaptar_cv(self, conv_id: str, vacante_id: str, *,
                    al_progresar: Callable[[dict], None] | None = None) -> dict:
-        """Pedido explícito de adaptar el CV (como el botón de la app)."""
+        """Pedido explícito de adaptar el CV (el botón de una tarjeta)."""
         with self.lock:
             conversacion = self._conversacion(conv_id)
             vacante = self.repo.obtener_vacante(vacante_id)
@@ -166,8 +278,8 @@ class ScoutService:
         snapshot = self.agente.estado(run_id)
         valores = snapshot["values"]
         pendiente = self.agente.pendiente(run_id)
-        resumen = estado_legible(snapshot, input_usd_per_million=self.agente.settings.input_usd_per_million,
-                                 output_usd_per_million=self.agente.settings.output_usd_per_million)
+        resumen = inspeccion.estado_legible(snapshot, input_usd_per_million=self.agente.settings.input_usd_per_million,
+                                            output_usd_per_million=self.agente.settings.output_usd_per_million)
         if pendiente is not None:
             estado = "esperando_decision"
         elif snapshot["next"]:
@@ -194,7 +306,11 @@ class ScoutService:
 
     @staticmethod
     def _pendiente_publico(pendiente: dict | None) -> dict | None:
-        """La pausa con lo que hace falta para decidir: identidad, versión y hash (C14 p18)."""
+        """La pausa con lo que hace falta para decidir: identidad, versión y hash (C14 p18).
+
+        En la revisión del CV va el contenido: es lo que la persona tiene que ver para decidir
+        (incluye el encabezado con su contacto, porque es su CV).
+        """
         if pendiente is None:
             return None
         accion = pendiente["accion"]
@@ -204,7 +320,6 @@ class ScoutService:
             "version": accion["version"],
             "args_hash": accion["args_hash"],
             "tool": accion["tool_name"],
-            # En la revisión del CV, el contenido es lo que la persona tiene que ver para decidir.
             "args": accion["args"],
             "motivo": accion["rationale"],
             "editables": sorted(CAMPOS_EDITABLES.get(pendiente["tipo"], set())),
@@ -242,8 +357,8 @@ class ScoutService:
                 if fuera:
                     raise EntradaInvalidaError("Campos no editables: " + ", ".join(sorted(fuera)))
             conversacion = Conversacion(self.agente, self.repo.conversacion_de_run(run_id))
-            etiqueta = _etiqueta(pendiente["tipo"], decision)
-            conversacion.responder_decision(run_id, decision, etiqueta=etiqueta, al_progresar=al_progresar)
+            conversacion.responder_decision(run_id, decision, etiqueta=_etiqueta(pendiente["tipo"], decision),
+                                            al_progresar=al_progresar)
             return self.leer_run(run_id)
 
     def eventos(self, run_id: str) -> list[dict]:
@@ -251,23 +366,103 @@ class ScoutService:
         self._verificar_run(run_id)
         return self.agente.traces.read_all(run_id=run_id)
 
-    # -- memoria -------------------------------------------------------------
+    # -- vacantes, feedback y CV --------------------------------------------------
 
-    def perfil(self) -> dict:
-        perfil = self.agente.memory.cargar_perfil()
-        if perfil is None:
-            raise KeyError("perfil")
-        preferencias = self.agente.memory.cargar_preferencias()
-        datos: dict[str, Any] = perfil.model_dump(mode="json", exclude={"contacto"})
-        datos["contacto"] = "[oculto]" if perfil.contacto else None
-        return {"perfil": datos, "preferencias": preferencias.model_dump(mode="json") if preferencias else None}
+    def vacantes(self, ids: list[str]) -> list[dict]:
+        """Vacantes con su última evaluación, para dibujar las tarjetas (las que no existen se omiten)."""
+        salida = []
+        for vacante_id in ids:
+            vacante = self.repo.obtener_vacante(vacante_id)
+            if vacante is None:
+                continue
+            evaluacion = self.repo.ultima_evaluacion(self.user_id, vacante_id)
+            salida.append({"vacante": vacante.model_dump(mode="json"),
+                           "evaluacion": evaluacion.model_dump(mode="json") if evaluacion else None})
+        return salida
+
+    def pegar_vacante(self, conv_id: str, texto: str, url: str | None) -> dict:
+        """Vacante pegada a mano: se registra, se evalúa y aparece como tarjeta en el chat."""
+        with self.lock:
+            conversacion = self._conversacion(conv_id)
+            try:
+                vacante = conversacion.pegar_vacante(texto, url)
+            except VacanteManualError as exc:
+                raise EntradaInvalidaError(str(exc)) from exc
+            return vacante.model_dump(mode="json")
+
+    def feedback(self, conv_id: str, vacante_id: str, interes: bool, motivo: str | None) -> dict:
+        """👍 / 👎 sobre una vacante. Si el motivo es una regla general, se pregunta en el chat."""
+        with self.lock:
+            conversacion = self._conversacion(conv_id)
+            vacante = self.repo.obtener_vacante(vacante_id)
+            if vacante is None:
+                raise KeyError(vacante_id)
+            propuesta = conversacion.feedback(vacante, interes, motivo)
+            return {"pregunta": propuesta.pregunta if propuesta else None}
+
+    def responder_preferencia(self, conv_id: str, mensaje_id: int, acepta: bool) -> None:
+        """Sí / no a "¿lo tengo en cuenta de ahora en más?": solo con un sí se escribe (Write Gate)."""
+        with self.lock:
+            conversacion = self._conversacion(conv_id)
+            conversacion.responder_preferencia(self._mensaje(conv_id, mensaje_id, "pregunta_preferencia"), acepta)
+
+    def cvs(self) -> list[dict]:
+        """Los CV adaptados que el usuario aceptó (última versión de cada vacante)."""
+        salida = []
+        for cv in self.repo.cvs_finales(self.user_id):
+            vacante = self.repo.obtener_vacante(cv.vacante_id)
+            salida.append({"vacante_id": cv.vacante_id, "version": cv.version,
+                           "titulo": vacante.titulo if vacante else None,
+                           "empresa": vacante.empresa if vacante else None,
+                           "url": vacante.url if vacante else None})
+        return salida
+
+    def _cv_final(self, vacante_id: str):
+        cv = self.repo.ultimo_cv(self.user_id, vacante_id, estado="final")
+        if cv is None:
+            raise KeyError(vacante_id)
+        vacante = self.repo.obtener_vacante(vacante_id)
+        nombre = f"CV_{(vacante.empresa if vacante else vacante_id)}".replace(" ", "_")[:60]
+        return cv, nombre
+
+    def cv_pdf(self, vacante_id: str) -> tuple[bytes, str]:
+        cv, nombre = self._cv_final(vacante_id)
+        return cv_a_pdf(cv.contenido, titulo=nombre), f"{nombre}.pdf"
+
+    def cv_markdown(self, vacante_id: str) -> tuple[str, str]:
+        cv, nombre = self._cv_final(vacante_id)
+        return cv.contenido, f"{nombre}.md"
+
+    # -- inspección y privacidad -------------------------------------------------
+
+    def inspeccion(self, conv_id: str) -> dict:
+        """Lo que muestra el panel "🔍 Qué está haciendo Scout": del último pedido de la conversación."""
+        self._conversacion(conv_id)
+        memoria = inspeccion.memoria_legible(self.agente.memory)
+        run_id = inspeccion.ultimo_run(self.repo, self.user_id, conv_id)
+        if run_id is None:
+            return {"run_id": None, "thread_id": None, "traza": [], "estado": None, "contexto": None,
+                    "memoria": memoria}
+        eventos = inspeccion.eventos_del_run(self.agente.traces, run_id)
+        estado = inspeccion.estado_legible(self.agente.estado(run_id),
+                                           input_usd_per_million=self.agente.settings.input_usd_per_million,
+                                           output_usd_per_million=self.agente.settings.output_usd_per_million)
+        return {"run_id": run_id, "thread_id": self.repo.thread_de(run_id),
+                "traza": inspeccion.traza_legible(eventos), "estado": estado,
+                "contexto": inspeccion.contexto_del_ultimo_paso(eventos), "memoria": memoria}
+
+    def borrar_todo(self) -> None:
+        """Privacidad: borra perfil, preferencias, chat, evaluaciones y CV del usuario."""
+        with self.lock:
+            self.agente.memory.borrar_todo(purgar=True)
+            self.repo.borrar_usuario(self.user_id)
 
 
 def _etiqueta(tipo: str, decision: HumanDecision) -> str:
-    """Cómo queda la decisión en el chat (la misma que escriben los botones de la app)."""
+    """Cómo queda la decisión en el chat. Si no la tomó la interfaz de Scout, se aclara."""
     if tipo == "aprobar_intencion":
-        if decision.decision == "approve":
-            return "✅ Sí, adaptalo (desde la API)"
-        return "✖️ No" + (f": {decision.comment}" if decision.comment else "") + " (desde la API)"
-    return {"approve": "✅ Acepto el CV", "edit": "✏️ Edité el CV", "reject": "🗑️ Descarto el CV"}[
-        decision.decision] + " (desde la API)"
+        texto = ("✅ Sí, adaptalo" if decision.decision == "approve"
+                 else "✖️ No" + (f": {decision.comment}" if decision.comment else ""))
+    else:
+        texto = {"approve": "✅ Acepto el CV", "edit": "✏️ Edité el CV", "reject": "🗑️ Descarto el CV"}[decision.decision]
+    return texto if decision.actor == ACTOR_INTERFAZ else f"{texto} (desde {decision.actor})"

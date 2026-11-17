@@ -24,6 +24,8 @@ sys.path.insert(0, str(RAIZ / "src"))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
+import re  # noqa: E402
+
 from scout import api  # noqa: E402
 from scout.agent import ScoutAgent  # noqa: E402
 from scout.app_factory import AgenteArmado  # noqa: E402
@@ -39,6 +41,12 @@ def _decision(run: dict, decision: str, **extra) -> dict:
     p = run["pendiente"]
     return {"decision": decision, "action_id": p["action_id"], "proposal_version": p["version"],
             "args_hash": p["args_hash"], **extra}
+
+
+def ui_no_importa_agente() -> bool:
+    """Criterio de C14 p24: ningún archivo de la interfaz importa `scout`."""
+    return not any(re.search(r"^\s*(from|import)\s+scout\b", f.read_text(encoding="utf-8"), re.MULTILINE)
+                   for f in (RAIZ / "app").glob("*.py"))
 
 
 def main(docker_verificado: bool) -> dict:
@@ -75,6 +83,11 @@ def main(docker_verificado: bool) -> dict:
                 "eventos_json_igual_sse": bool(eventos) and replay.count("data: ") == len(eventos),
                 "progreso_en_vivo": texto_vivo.count("event: progreso") > 0 and "event: pausado" in texto_vivo,
                 "perfil_sin_contacto": "example.com" not in json.dumps(client.get("/perfil").json()),
+                "cv_pdf": client.get(f"/cvs/{cv['pendiente']['args']['vacante_id']}/pdf").content.startswith(b"%PDF"),
+                "inspeccion": bool(client.get(f"/conversaciones/{conv}/inspeccion").json()["traza"]),
+                "mensajes_con_pausa_activa": any(m["activo"] for m in client.get(f"/conversaciones/{conv}/mensajes").json()),
+                "borrar_todo_exige_confirmar": client.delete("/datos").status_code == 422,
+                "swagger_con_respuestas": "409" in api.app.openapi()["paths"]["/runs/{run_id}/decisiones"]["post"]["responses"],
             }
             endpoints = sorted(f"{metodo.upper()} {ruta}" for ruta, ops in api.app.openapi()["paths"].items()
                                for metodo in ops)
@@ -86,7 +99,8 @@ def main(docker_verificado: bool) -> dict:
         "generado_utc": datetime.now(timezone.utc).isoformat(),
         "modo": "demo (LLM simulado, vacantes ficticias)",
         "arquitectura": {"transporte": "FastAPI", "servicio": "ScoutService", "dominio": "ScoutAgent + LangGraph",
-                         "ui": "Streamlit (en el mismo proceso que el agente; comparte los datos con la API)",
+                         "ui": "Streamlit, cliente HTTP de la API (no importa el agente)",
+                         "ui_no_importa_el_agente": ui_no_importa_agente(),
                          "checkpointer": "SqliteSaver"},
         "api": {"endpoints": endpoints, "pruebas": pruebas, "codigos_observados": [200, 201, 404, 409, 422]},
         "hitl": {"version_inicial": cv["pendiente"]["version"], "version_editada": editado["pendiente"]["version"],
@@ -98,9 +112,9 @@ def main(docker_verificado: bool) -> dict:
             # El navegador lo prueba una persona (clicks reales): no se marca solo.
             "streamlit_navegador": "manual_pending",
             "limites": ["sin autenticación (solo 127.0.0.1)", "un solo worker (SQLite)",
-                        "sin cola de background", "la carga del CV solo desde la app"],
+                        "sin cola de background"],
         },
-        "definition_of_done": {"pruebas_api": all(pruebas.values())},
+        "definition_of_done": {"pruebas_api": all(pruebas.values()), "ui_cliente_http": ui_no_importa_agente()},
     }
     SALIDA.parent.mkdir(parents=True, exist_ok=True)
     SALIDA.write_text(json.dumps(reporte, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

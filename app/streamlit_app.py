@@ -1,19 +1,17 @@
-"""Interfaz de Scout (Streamlit).
+"""Interfaz de Scout (Streamlit): un cliente de la API, como enseña la Clase 14.
 
-Uso (desde `scout/`):
-    streamlit run app/streamlit_app.py
+Uso (desde `scout/`), con la API levantada:
+    uvicorn scout.api:app --app-dir src --port 8000
+    streamlit run app/streamlit_app.py            # o, las dos juntas: python scripts/levantar.py
 
-Sin `GEMINI_API_KEY` (o con `USE_REAL_GEMINI=0`) corre en **modo demo**: vacantes ficticias, un
-LLM simulado y el decider guionado, para recorrer todo sin conexión. Con Gemini habilitado usa
-el agente real y las fuentes configuradas.
+La pantalla **no importa el agente**, no lee las bases ni los checkpoints: todo pasa por
+FastAPI (`cliente_api.py`). *"Streamlit llama la API, pero no ejecuta directamente el agente"*
+(C14 p5); *"la API sigue siendo la frontera de entrada al agente"* (C14 p25). Las decisiones
+(aprobar, editar, rechazar) viajan con el `action_id`, la versión y el hash que devolvió la API:
+una decisión vieja o un doble click los rechaza el backend (409), no la pantalla.
 
-La interfaz no tiene lógica propia: llama al agente (`ScoutAgent`), al repo y a la memoria. Las
-decisiones del usuario (aprobar, editar, rechazar) viajan como `HumanDecision` atadas a la
-versión de la propuesta, así que un doble click o un rerun de Streamlit no repiten efectos.
-
-El agente se arma con la misma fábrica que la API (`scout/app_factory.py`) y los dos comparten
-los datos: lo que se hace por la API aparece en este chat (C14, "dos clientes, un agente").
-Mientras el agente trabaja, un recuadro muestra cada paso **en vivo** (`progreso.emitir`).
+`st.session_state` solo recuerda qué conversación estás mirando y si estás editando: el estado
+del agente vive en el backend (C14 p25).
 """
 
 from __future__ import annotations
@@ -23,18 +21,11 @@ import sys
 
 import streamlit as st
 
-RAIZ = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(RAIZ / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from scout import inspeccion  # noqa: E402
-from scout.app_factory import AgenteArmado, crear_agente  # noqa: E402
-from scout.chat import Conversacion  # noqa: E402
-from scout.demo import perfil_demo  # noqa: E402
-from scout.exportar import cv_a_pdf  # noqa: E402
-from scout.hitl import ProposedAction  # noqa: E402
-from scout.schemas import Perfil, Preferencias  # noqa: E402
-from scout.vacante_manual import VacanteManualError  # noqa: E402
+from cliente_api import ApiCaidaError, ApiError, ClienteScout  # noqa: E402
 
+ACTOR = "usuario"  # quién decide en esta pantalla (en el chat no se marca como "desde la API")
 MODALIDADES = {"remoto": "Remoto", "hibrido": "Híbrido", "presencial": "Presencial"}
 SENIORITIES = ["", "trainee", "junior", "semi_senior", "senior", "lead"]
 ICONO = {"avanzar": "✅", "revisar": "⚠️", "descartar": "⛔"}
@@ -43,21 +34,31 @@ ICONO_STATUS = {"FALTA_INFO": "❓", "NO_EVALUABLE": "🚫", "ERROR": "❌"}
 st.set_page_config(page_title="Scout", page_icon="🧭", layout="wide")
 
 
-# ---------------------------------------------------------------------------
-# Agente (uno por proceso de Streamlit)
-# ---------------------------------------------------------------------------
-
 @st.cache_resource
-def obtener_agente() -> AgenteArmado:
-    """El agente del proceso (Gemini real o modo demo, según el `.env`), el mismo que usa la API."""
-    return crear_agente()
+def obtener_cliente() -> ClienteScout:
+    return ClienteScout()
 
 
-_armado = obtener_agente()
-agente, modo_vivo, vacantes_reales = _armado.agente, _armado.modo_vivo, _armado.vacantes_reales
-# Scout es de un solo usuario (`SCOUT_USER_ID`); la memoria igual va con namespace por usuario.
-USUARIO = agente.user_id
+api = obtener_cliente()
 
+# Antes de dibujar: ¿del otro lado está Scout, listo y en una versión compatible?
+try:
+    listo = api.verificar()
+except ApiCaidaError:
+    st.error(f"No encuentro la API de Scout en `{api.base_url}`.")
+    st.markdown("Levantala en otra terminal (desde `scout/`):\n\n"
+                "```bash\nuvicorn scout.api:app --app-dir src --port 8000\n```\n\n"
+                "o levantá las dos cosas juntas con `python scripts/levantar.py`. "
+                "Si usás otro puerto, indicalo en `SCOUT_API_URL`.")
+    st.stop()
+except ApiError as exc:
+    st.error(exc.detalle)
+    st.stop()
+
+
+# ---------------------------------------------------------------------------
+# Ayudas
+# ---------------------------------------------------------------------------
 
 def _filas(valor) -> list[dict]:
     """`st.data_editor` puede devolver lista o DataFrame según la versión."""
@@ -70,31 +71,88 @@ def _lista(texto: str) -> list[str]:
     return [parte.strip() for parte in texto.replace("\n", ",").split(",") if parte.strip()]
 
 
+def _mostrar_error(exc: ApiError) -> None:
+    if exc.status == 409:
+        st.session_state["aviso"] = f"Eso ya se respondió o cambió mientras tanto ({exc.detalle}). Te muestro lo actual."
+    else:
+        st.session_state["error"] = exc.detalle
+
+
+def _hacer(accion, *args, **kwargs) -> None:
+    """Una acción rápida contra la API y volver a dibujar."""
+    with st.spinner("Scout está trabajando…"):
+        try:
+            accion(*args, **kwargs)
+        except ApiError as exc:
+            _mostrar_error(exc)
+        except ApiCaidaError as exc:
+            st.session_state["error"] = str(exc)
+    st.rerun()
+
+
+def _hacer_en_vivo(ruta: str, cuerpo: dict) -> None:
+    """Lo que hace trabajar al agente: muestra cada paso **mientras** trabaja (SSE)."""
+    with st.status("Scout está trabajando…", expanded=True) as estado:
+        def al_progresar(evento: dict) -> None:
+            if evento.get("tipo") == "progreso":
+                estado.update(label=f"{evento['mensaje']}…")
+                estado.write(f"• {evento['mensaje']}")
+
+        try:
+            final = api.en_vivo(ruta, cuerpo, al_progresar)
+            pausa = final.get("estado") == "esperando_decision"
+            estado.update(label="Esperando tu decisión" if pausa else "Listo", state="complete", expanded=False)
+        except ApiError as exc:
+            estado.update(label="No se pudo completar", state="error")
+            _mostrar_error(exc)
+        except ApiCaidaError as exc:
+            estado.update(label="Se cortó la conexión", state="error")
+            st.session_state["error"] = str(exc)
+    st.rerun()
+
+
+def _decision(pausa: dict, decision: str, **extra) -> dict:
+    """La decisión cita exactamente la pausa que devolvió la API (nunca un hash propio, C14 p20)."""
+    return {"decision": decision, "actor": ACTOR, "action_id": pausa["action_id"],
+            "proposal_version": pausa["version"], "args_hash": pausa["args_hash"], **extra}
+
+
+def _decidir(run_id: str, pausa: dict, decision: str, **extra) -> None:
+    _hacer_en_vivo(f"/runs/{run_id}/decisiones/stream", _decision(pausa, decision, **extra))
+
+
 # ---------------------------------------------------------------------------
-# Barra lateral
+# Datos del usuario (todo desde la API)
 # ---------------------------------------------------------------------------
 
-perfil = agente.memory.cargar_perfil()
-prefs = agente.memory.cargar_preferencias()
+try:
+    memoria = api.get("/perfil")
+except ApiError:
+    memoria = None  # 404: todavía no hay perfil
+perfil = memoria["perfil"] if memoria else None
+prefs = memoria["preferencias"] if memoria else None
+modo = listo["modo"]
 
 with st.sidebar:
     st.title("🧭 Scout")
     st.caption("Tu asistente para buscar trabajo. Busca, evalúa y adapta tu CV; "
                "**nunca se postula por vos**.")
-    if modo_vivo and vacantes_reales:
+    if modo == "real":
         st.success("Modo real: Gemini + vacantes de Get on Board y Himalayas", icon="🟢")
-    elif modo_vivo:
+    elif modo == "real_con_vacantes_de_ejemplo":
         st.warning("Gemini real con **vacantes de ejemplo** (SCOUT_OFFLINE=1).", icon="🟡")
     else:
         st.info("Modo demo sin API key: vacantes ficticias y un modelo simulado.", icon="🧪")
     if perfil:
-        st.write(f"**Perfil:** {perfil.nombre or 'sin nombre'}")
+        st.write(f"**Perfil:** {perfil.get('nombre') or 'sin nombre'}")
     with st.expander("Privacidad y datos"):
         st.write("Tu CV se procesa con Gemini, con DNI, teléfono, email y dirección ocultos. "
                  "Todo lo demás queda en tu computadora.")
         if st.checkbox("Quiero borrar mi perfil, preferencias e historial") and st.button("Borrar todo", type="primary"):
-            agente.memory.borrar_todo(purgar=True)
-            agente.repo.borrar_usuario(USUARIO)
+            try:
+                api.delete("/datos", confirmar="true")
+            except ApiError as exc:
+                _mostrar_error(exc)
             st.session_state.clear()
             st.rerun()
 
@@ -103,35 +161,37 @@ with st.sidebar:
 # Perfil en el chat: CV adjunto → borrador → formulario → confirmar (Write Gate, C10)
 # ---------------------------------------------------------------------------
 
-def formulario_perfil(mensaje: dict, base: Perfil, prefs_actuales: Preferencias | None) -> None:
-    contacto = base.contacto.model_dump() if base.contacto else {}
+def formulario_perfil(mensaje: dict, base: dict, prefs_actuales: dict | None) -> None:
+    contacto = base.get("contacto") if isinstance(base.get("contacto"), dict) else {}
     k = f"perfil-{mensaje['id']}"
     with st.form(k):
         st.markdown("**Tu perfil**")
         c1, c2 = st.columns(2)
-        nombre = c1.text_input("Nombre", base.nombre or "", key=f"{k}-nombre")
-        seniority = c2.selectbox("Seniority", SENIORITIES, index=SENIORITIES.index(base.seniority or ""), key=f"{k}-sen")
-        resumen = st.text_area("Resumen", base.resumen, height=90, key=f"{k}-res")
+        nombre = c1.text_input("Nombre", base.get("nombre") or "", key=f"{k}-nombre")
+        seniority = c2.selectbox("Seniority", SENIORITIES, index=SENIORITIES.index(base.get("seniority") or ""),
+                                 key=f"{k}-sen")
+        resumen = st.text_area("Resumen", base.get("resumen") or "", height=90, key=f"{k}-res")
         skills = st.text_area("Habilidades (una por línea o separadas por coma)",
-                              "\n".join(s.nombre for s in base.skills), height=120, key=f"{k}-skills")
+                              "\n".join(s["nombre"] for s in base.get("skills", [])), height=120, key=f"{k}-skills")
         st.markdown("**Experiencia**")
         experiencias = st.data_editor(
-            [{"rol": e.rol, "empresa": e.empresa, "inicio": e.inicio, "fin": e.fin, "descripcion": e.descripcion}
-             for e in base.experiencias] or [{"rol": "", "empresa": "", "inicio": "", "fin": "", "descripcion": ""}],
+            [{c: e.get(c) for c in ("rol", "empresa", "inicio", "fin", "descripcion")}
+             for e in base.get("experiencias", [])] or [{"rol": "", "empresa": "", "inicio": "", "fin": "", "descripcion": ""}],
             num_rows="dynamic", width="stretch", key=f"{k}-exp")
         st.markdown("**Educación**")
         educacion = st.data_editor(
-            [{"titulo": e.titulo, "institucion": e.institucion, "inicio": e.inicio, "fin": e.fin} for e in base.educacion]
+            [{c: e.get(c) for c in ("titulo", "institucion", "inicio", "fin")} for e in base.get("educacion", [])]
             or [{"titulo": "", "institucion": "", "inicio": "", "fin": ""}],
             num_rows="dynamic", width="stretch", key=f"{k}-edu")
         st.markdown("**Certificaciones, matrículas y licencias**")
         certificaciones = st.data_editor(
-            [{"nombre": c.nombre, "emisor": c.emisor, "anio": c.anio} for c in base.certificaciones]
+            [{c: e.get(c) for c in ("nombre", "emisor", "anio")} for e in base.get("certificaciones", [])]
             or [{"nombre": "", "emisor": "", "anio": None}],
             num_rows="dynamic", width="stretch", key=f"{k}-cert")
         st.markdown("**Idiomas**")
         idiomas = st.data_editor(
-            [{"idioma": i.idioma, "nivel": i.nivel} for i in base.idiomas] or [{"idioma": "", "nivel": ""}],
+            [{c: e.get(c) for c in ("idioma", "nivel")} for e in base.get("idiomas", [])]
+            or [{"idioma": "", "nivel": ""}],
             num_rows="dynamic", width="stretch", key=f"{k}-idiomas")
         st.markdown("**Contacto** (no se envía al modelo: se agrega al encabezado del CV)")
         k1, k2, k3, k4 = st.columns(4)
@@ -141,46 +201,49 @@ def formulario_perfil(mensaje: dict, base: Perfil, prefs_actuales: Preferencias 
         linkedin = k4.text_input("LinkedIn", contacto.get("linkedin") or "", key=f"{k}-linkedin")
 
         st.markdown("**Qué buscás** (tu CV no lo dice)")
-        p = prefs_actuales or Preferencias()
+        p = prefs_actuales or {}
         p1, p2, p3 = st.columns(3)
         modalidad = p1.multiselect("Modalidad (vacío = cualquiera)", list(MODALIDADES),
-                                   default=p.modalidad, format_func=MODALIDADES.get, key=f"{k}-mod",
+                                   default=p.get("modalidad") or [], format_func=MODALIDADES.get, key=f"{k}-mod",
                                    placeholder="Cualquiera")
         sueldo = p2.number_input("Sueldo mínimo mensual (0 = sin mínimo)", min_value=0.0,
-                                 value=float(p.sueldo_minimo or 0), step=100.0, key=f"{k}-sueldo")
-        moneda = p3.selectbox("Moneda", ["USD", "ARS", "EUR"], index=["USD", "ARS", "EUR"].index(p.moneda or "USD"),
-                              key=f"{k}-moneda")
+                                 value=float(p.get("sueldo_minimo") or 0), step=100.0, key=f"{k}-sueldo")
+        monedas = ["USD", "ARS", "EUR"]
+        moneda = p3.selectbox("Moneda", monedas, index=monedas.index(p.get("moneda") or "USD"), key=f"{k}-moneda")
         q1, q2 = st.columns(2)
-        pais = q1.text_input("País de residencia (código, ej. AR)", p.pais_residencia or "AR", key=f"{k}-pais")
-        roles = q2.text_input("Roles que buscás (separados por coma)", ", ".join(p.roles_buscados), key=f"{k}-roles")
-        sectores = st.text_input("Sectores a evitar (separados por coma)", ", ".join(p.sectores_evitar), key=f"{k}-sect")
-        otras = st.text_input("Otras condiciones (separadas por coma)", ", ".join(p.otras_restricciones), key=f"{k}-otras")
+        pais = q1.text_input("País de residencia (código, ej. AR)", p.get("pais_residencia") or "AR", key=f"{k}-pais")
+        roles = q2.text_input("Roles que buscás (separados por coma)", ", ".join(p.get("roles_buscados") or []),
+                              key=f"{k}-roles")
+        sectores = st.text_input("Sectores a evitar (separados por coma)", ", ".join(p.get("sectores_evitar") or []),
+                                 key=f"{k}-sect")
+        otras = st.text_input("Otras condiciones (separadas por coma)", ", ".join(p.get("otras_restricciones") or []),
+                              key=f"{k}-otras")
 
         if st.form_submit_button("Confirmar perfil y preferencias", type="primary"):
-            try:
-                nuevo = Perfil.con_ids({
+            # La pantalla solo junta lo que escribiste: valida y guarda el servidor (422 si algo no cierra).
+            cuerpo = {
+                "mensaje_id": mensaje["id"],
+                "perfil": {
                     "nombre": nombre or None, "seniority": seniority or None, "resumen": resumen,
                     "skills": [{"nombre": s} for s in _lista(skills)],
                     "experiencias": _filas(experiencias), "educacion": _filas(educacion),
                     "certificaciones": _filas(certificaciones), "idiomas": _filas(idiomas),
                     "contacto": {"email": email or None, "telefono": telefono or None,
                                  "ciudad": ciudad or None, "linkedin": linkedin or None},
-                })
-                nuevas = Preferencias(
-                    modalidad=modalidad, sueldo_minimo=sueldo or None, moneda=moneda if sueldo else None,
-                    pais_residencia=pais or None, roles_buscados=_lista(roles), sectores_evitar=_lista(sectores),
-                    otras_restricciones=_lista(otras),
-                )
-            except ValueError as exc:
-                st.error(f"Revisá el formulario: {exc}")
-                return
-            _hacer(conversacion.confirmar_perfil, mensaje, nuevo, nuevas)
+                },
+                "preferencias": {
+                    "modalidad": modalidad, "sueldo_minimo": sueldo or None, "moneda": moneda if sueldo else None,
+                    "pais_residencia": pais or None, "roles_buscados": _lista(roles),
+                    "sectores_evitar": _lista(sectores), "otras_restricciones": _lista(otras),
+                },
+            }
+            _hacer(api.post, f"/conversaciones/{conv_id}/perfil/confirmacion", cuerpo)
 
 
 def mensaje_perfil(mensaje: dict, vigente: bool) -> None:
     datos = mensaje["datos"] or {}
     st.markdown(mensaje["content"])
-    if conversacion.respondida(mensaje):
+    if mensaje["respondida"]:
         st.caption("(confirmado)")
         return
     if not vigente:
@@ -189,84 +252,60 @@ def mensaje_perfil(mensaje: dict, vigente: bool) -> None:
     for aviso in datos.get("avisos", []):
         st.warning(aviso)
     if datos.get("hay_perfil") and not datos.get("es_actual"):
-        cambios = datos["cambios"]
+        cambios = datos.get("cambios", [])
         with st.expander(f"Qué cambia respecto de tu perfil actual ({len(cambios)})", expanded=bool(cambios)):
             st.write("\n".join(f"- {c}" for c in cambios) or "Sin cambios.")
             st.caption("Nada se reemplaza hasta que confirmes.")
-    formulario_perfil(mensaje, Perfil.model_validate(datos["perfil"]), prefs)
+    formulario_perfil(mensaje, datos.get("perfil") or {}, prefs)
 
 
 # ---------------------------------------------------------------------------
-# Chat: todo lo que hace Scout aparece como mensajes (scout/chat.py)
+# Chat: todo lo que hace Scout aparece como mensajes
 # ---------------------------------------------------------------------------
 
-def _hacer(accion, *args, **kwargs) -> None:
-    with st.spinner("Scout está trabajando…"):
-        try:
-            accion(*args, **kwargs)
-        except VacanteManualError as exc:
-            st.session_state["error"] = str(exc)
-    st.rerun()
-
-
-def _hacer_en_vivo(accion, *args, **kwargs) -> None:
-    """Como `_hacer`, pero para lo que corre el agente: muestra cada paso mientras trabaja."""
-    with st.status("Scout está trabajando…", expanded=True) as estado:
-        def al_progresar(evento: dict) -> None:
-            if evento.get("tipo") == "progreso":
-                estado.update(label=f"{evento['mensaje']}…")
-                estado.write(f"• {evento['mensaje']}")
-
-        respuesta = accion(*args, al_progresar=al_progresar, **kwargs)
-        pausa = getattr(respuesta, "estado", None) == "esperando_decision"
-        estado.update(label="Esperando tu decisión" if pausa else "Listo", state="complete", expanded=False)
-    st.rerun()
-
-
-def tarjeta_vacante(vacante, resultado, clave: str, ya_vista: bool = False) -> None:
-    ev = resultado.evaluacion
-    icono = ICONO_STATUS.get(resultado.status, ICONO[resultado.recomendacion])
-    sueldo = (f"{vacante.sueldo_min or '?'}–{vacante.sueldo_max or '?'} {vacante.moneda}"
-              if (vacante.sueldo_min or vacante.sueldo_max) else "sueldo no informado")
-    link = f" · [ver en {vacante.fuente}]({vacante.url})" if vacante.url else ""
+def tarjeta_vacante(vacante: dict, resultado: dict, clave: str, ya_vista: bool = False) -> None:
+    ev = resultado.get("evaluacion")
+    icono = ICONO_STATUS.get(resultado["status"], ICONO[resultado["recomendacion"]])
+    sueldo = (f"{vacante.get('sueldo_min') or '?'}–{vacante.get('sueldo_max') or '?'} {vacante.get('moneda')}"
+              if (vacante.get("sueldo_min") or vacante.get("sueldo_max")) else "sueldo no informado")
+    link = f" · [ver en {vacante['fuente']}]({vacante['url']})" if vacante.get("url") else ""
     with st.container(border=True):
         c1, c2 = st.columns([5, 2])
-        c1.markdown(f"{icono} **{ev.fit if ev else '–'}%** · **{vacante.titulo}** · {vacante.empresa}"
+        c1.markdown(f"{icono} **{ev['fit'] if ev else '–'}%** · **{vacante['titulo']}** · {vacante['empresa']}"
                     + (" · ♻️ *ya la habías visto*" if ya_vista else "") + "  \n"
-                    f"{MODALIDADES.get(vacante.modalidad, 'modalidad no informada')} · {sueldo}{link}")
-        for restriccion in resultado.restricciones_violadas:
+                    f"{MODALIDADES.get(vacante.get('modalidad'), 'modalidad no informada')} · {sueldo}{link}")
+        for restriccion in resultado.get("restricciones_violadas", []):
             c1.caption(f"└ No cumple: {restriccion}")
-        for dato in resultado.falta_info:
+        for dato in resultado.get("falta_info", []):
             c1.caption(f"└ Falta info: {dato}")
-        if not resultado.restricciones_violadas and c2.button("Adaptar CV", key=f"adaptar-{clave}"):
-            _hacer_en_vivo(conversacion.adaptar_cv, vacante)
+        if not resultado.get("restricciones_violadas") and c2.button("Adaptar CV", key=f"adaptar-{clave}"):
+            _hacer_en_vivo(f"/conversaciones/{conv_id}/adaptaciones/stream", {"vacante_id": vacante["id"]})
         with st.expander("Detalle y feedback"):
             if ev:
-                st.write(ev.justificacion)
-                if ev.fortalezas:
-                    st.write("**Fortalezas:** " + " · ".join(f.texto for f in ev.fortalezas))
-                if ev.gaps:
-                    st.write("**Gaps:** " + " · ".join(g.texto for g in ev.gaps))
-            for aviso in resultado.advertencias:
+                st.write(ev["justificacion"])
+                if ev.get("fortalezas"):
+                    st.write("**Fortalezas:** " + " · ".join(f["texto"] for f in ev["fortalezas"]))
+                if ev.get("gaps"):
+                    st.write("**Gaps:** " + " · ".join(g["texto"] for g in ev["gaps"]))
+            for aviso in resultado.get("advertencias", []):
                 st.caption(f"Aviso: {aviso}")
-            if resultado.error:
-                st.error(resultado.error)
+            if resultado.get("error"):
+                st.error(resultado["error"])
             motivo = st.text_input("Motivo (opcional)", key=f"motivo-{clave}")
             f1, f2 = st.columns(2)
-            if f1.button("👍 Me interesa", key=f"si-{clave}"):
-                _hacer(conversacion.feedback, vacante, True, motivo)
-            if f2.button("👎 No me interesa", key=f"no-{clave}"):
-                _hacer(conversacion.feedback, vacante, False, motivo)
+            for columna, interes, etiqueta in ((f1, True, "👍 Me interesa"), (f2, False, "👎 No me interesa")):
+                if columna.button(etiqueta, key=f"{'si' if interes else 'no'}-{clave}"):
+                    _hacer(api.post, f"/conversaciones/{conv_id}/feedback",
+                           {"vacante_id": vacante["id"], "interes": interes, "motivo": motivo or None})
 
 
-def mensaje_vacantes(mensaje: dict) -> None:
+def mensaje_vacantes(mensaje: dict, tarjetas: dict) -> None:
     datos = mensaje["datos"] or {}
     st.markdown(datos.get("encabezado") or mensaje["content"])
     for vacante_id in datos.get("ids", []):
-        vacante = agente.repo.obtener_vacante(vacante_id)
-        resultado = agente.repo.ultima_evaluacion(USUARIO, vacante_id)
-        if vacante and resultado:
-            tarjeta_vacante(vacante, resultado, f"{mensaje['id']}-{vacante_id}",
+        if vacante_id in tarjetas and tarjetas[vacante_id]["evaluacion"]:
+            tarjeta_vacante(tarjetas[vacante_id]["vacante"], tarjetas[vacante_id]["evaluacion"],
+                            f"{mensaje['id']}-{vacante_id}",
                             ya_vista=vacante_id in set(datos.get("reutilizadas", [])))
     if datos.get("descartadas"):
         with st.expander(f"▸ {len(datos['descartadas'])} descartadas (ver por qué)"):
@@ -276,44 +315,41 @@ def mensaje_vacantes(mensaje: dict) -> None:
 
 def mensaje_propuesta(mensaje: dict) -> None:
     st.markdown(mensaje["content"])
-    pendiente = conversacion.activo(mensaje)
-    if pendiente is None:
+    pausa = mensaje["activo"]
+    if pausa is None:
         return
-    if pendiente.get("error"):
-        st.error(pendiente["error"])
-    accion = ProposedAction(**pendiente["accion"])
-    st.caption(accion.rationale)
-    vacante = pendiente.get("vacante") or {}
-    if vacante.get("url"):
-        st.markdown(f"[Ver la vacante]({vacante['url']})")
-    clave = f"{mensaje['id']}"
+    if pausa.get("error"):
+        st.error(pausa["error"])
+    st.caption(pausa["motivo"])
+    if (pausa.get("vacante") or {}).get("url"):
+        st.markdown(f"[Ver la vacante]({pausa['vacante']['url']})")
+    clave, run_id = f"{mensaje['id']}", mensaje["datos"]["run_id"]
     comentario = st.text_input("Comentario (si rechazás)", key=f"com-{clave}")
     b1, b2 = st.columns(2)
     if b1.button("✅ Sí, adaptalo", key=f"ok-{clave}", type="primary"):
-        _hacer_en_vivo(conversacion.responder, mensaje["datos"]["run_id"], pendiente, "approve", etiqueta="✅ Sí, adaptalo")
+        _decidir(run_id, pausa, "approve")
     if b2.button("✖️ No", key=f"no-{clave}"):
-        _hacer_en_vivo(conversacion.responder, mensaje["datos"]["run_id"], pendiente, "reject",
-               etiqueta="✖️ No" + (f": {comentario}" if comentario else ""), comment=comentario)
+        _decidir(run_id, pausa, "reject", comment=comentario)
 
 
 def mensaje_cv(mensaje: dict) -> None:
     st.markdown(mensaje["content"])
-    pendiente = conversacion.activo(mensaje)
-    if pendiente is None:
+    pausa = mensaje["activo"]
+    if pausa is None:
         st.caption("(versión ya revisada)")
         return
     run_id, clave = mensaje["datos"]["run_id"], f"{mensaje['id']}"
-    contenido = pendiente["accion"]["args"]["contenido"]
-    if pendiente.get("error"):
-        st.error(pendiente["error"])
+    contenido = pausa["args"]["contenido"]
+    if pausa.get("error"):
+        st.error(pausa["error"])
     st.caption("Es un documento nuevo para esta vacante: tu perfil y tu CV original no cambian.")
-    for aviso in pendiente.get("advertencias", []) + pendiente.get("problemas_pendientes", []):
+    for aviso in pausa.get("avisos", []):
         st.warning(aviso)
-    for sugerencia in pendiente.get("sugerencias", []):
+    for sugerencia in pausa.get("sugerencias", []):
         st.info(f"💡 {sugerencia}")
-    if pendiente.get("diff"):
+    if pausa.get("diff"):
         with st.expander("Qué cambiaste en la última edición"):
-            st.code(pendiente["diff"], language="diff")
+            st.code(pausa["diff"], language="diff")
 
     if st.session_state.get("editando") == clave:
         st.caption("`#` nombre · `##` sección · `###` cargo · `-` punto de una lista")
@@ -321,8 +357,7 @@ def mensaje_cv(mensaje: dict) -> None:
         e1, e2 = st.columns(2)
         if e1.button("Guardar edición", key=f"save-{clave}", type="primary"):
             st.session_state.pop("editando", None)
-            _hacer_en_vivo(conversacion.responder, run_id, pendiente, "edit", etiqueta="✏️ Edité el CV",
-                   edited_args={"contenido": editado})
+            _decidir(run_id, pausa, "edit", edited_args={"contenido": editado})
         if e2.button("Cancelar", key=f"cancel-{clave}"):
             st.session_state.pop("editando", None)
             st.rerun()
@@ -332,44 +367,50 @@ def mensaje_cv(mensaje: dict) -> None:
         st.markdown(contenido)
     b1, b2, b3 = st.columns(3)
     if b1.button("✅ Aceptar", key=f"acc-{clave}", type="primary"):
-        _hacer_en_vivo(conversacion.responder, run_id, pendiente, "approve", etiqueta="✅ Acepto el CV")
+        _decidir(run_id, pausa, "approve")
     if b2.button("✏️ Editar", key=f"edit-{clave}"):
         st.session_state["editando"] = clave
         st.rerun()
     if b3.button("🗑️ Descartar", key=f"desc-{clave}"):
-        _hacer_en_vivo(conversacion.responder, run_id, pendiente, "reject", etiqueta="🗑️ Descarto el CV")
+        _decidir(run_id, pausa, "reject")
 
 
-def botones_descarga(vacante_id: str, clave: str) -> None:
-    cv = agente.repo.ultimo_cv(USUARIO, vacante_id, estado="final")
-    vacante = agente.repo.obtener_vacante(vacante_id)
-    if cv is None:
-        return
-    nombre = f"CV_{(vacante.empresa if vacante else vacante_id)}".replace(" ", "_")[:60]
+def botones_descarga(cv: dict, clave: str) -> None:
+    """El PDF se pide a la API recién al hacer click (no en cada redibujo)."""
+    vacante_id = cv["vacante_id"]
+    nombre = f"CV_{cv.get('empresa') or vacante_id}".replace(" ", "_")[:60]
     d1, d2, d3 = st.columns(3)
-    d1.download_button("⬇️ Descargar PDF", cv_a_pdf(cv.contenido, titulo=nombre), file_name=f"{nombre}.pdf",
-                       mime="application/pdf", key=f"pdf-{clave}")
-    d2.download_button("⬇️ Markdown", cv.contenido, file_name=f"{nombre}.md", key=f"md-{clave}")
-    if vacante and vacante.url:
-        d3.markdown(f"[Postularme en la vacante ↗]({vacante.url})")
+    d1.download_button("⬇️ Descargar PDF", data=lambda: api.descargar(f"/cvs/{vacante_id}/pdf"),
+                       file_name=f"{nombre}.pdf", mime="application/pdf", key=f"pdf-{clave}")
+    d2.download_button("⬇️ Markdown", data=lambda: api.descargar(f"/cvs/{vacante_id}/markdown"),
+                       file_name=f"{nombre}.md", key=f"md-{clave}")
+    if cv.get("url"):
+        d3.markdown(f"[Postularme en la vacante ↗]({cv['url']})")
 
 
 def mensaje_pregunta(mensaje: dict) -> None:
     st.markdown(f"🧠 {mensaje['content']}")
-    if conversacion.respondida(mensaje):
+    if mensaje["respondida"]:
         return
     p1, p2 = st.columns(2)
-    if p1.button("Sí, de ahora en más", key=f"pref-si-{mensaje['id']}", type="primary"):
-        _hacer(conversacion.responder_preferencia, mensaje, True)
-    if p2.button("No, fue solo esta vez", key=f"pref-no-{mensaje['id']}"):
-        _hacer(conversacion.responder_preferencia, mensaje, False)
+    for columna, acepta, etiqueta in ((p1, True, "Sí, de ahora en más"), (p2, False, "No, fue solo esta vez")):
+        if columna.button(etiqueta, key=f"pref-{'si' if acepta else 'no'}-{mensaje['id']}",
+                          type="primary" if acepta else "secondary"):
+            _hacer(api.post, f"/conversaciones/{conv_id}/preferencias/respuesta",
+                   {"mensaje_id": mensaje["id"], "acepta": acepta})
 
 
 def mostrar_mensajes() -> None:
     if error := st.session_state.pop("error", None):
         st.error(error)
-    mensajes = [m for m in conversacion.mensajes() if m["tipo"] != "respondida"]
+    if aviso := st.session_state.pop("aviso", None):
+        st.info(aviso)
+    mensajes = api.get(f"/conversaciones/{conv_id}/mensajes", con_contacto="true")
     ultimo_borrador = max((m["id"] for m in mensajes if m["tipo"] == "perfil_borrador"), default=None)
+    # Todas las tarjetas de la pantalla en un solo pedido a la API.
+    ids = sorted({i for m in mensajes if m["tipo"] == "vacantes" for i in (m["datos"] or {}).get("ids", [])})
+    tarjetas = {t["vacante"]["id"]: t for t in api.get("/vacantes", ids=",".join(ids))} if ids else {}
+    finales = {cv["vacante_id"]: cv for cv in api.get("/cvs")} if any(m["tipo"] == "cv_final" for m in mensajes) else {}
 
     if perfil is None and ultimo_borrador is None:
         with st.chat_message("assistant"):
@@ -377,23 +418,31 @@ def mostrar_mensajes() -> None:
                         "**Nunca me postulo por vos.**\n\nPara empezar, **adjuntá tu CV** (PDF o DOCX) con el 📎 "
                         "de abajo. Antes de mandarlo a Gemini oculto tus datos personales (DNI, teléfono, "
                         "email, dirección).")
-            if not modo_vivo and st.button("Usar el perfil de ejemplo (demo)"):
-                _hacer(conversacion._borrador, perfil_demo(),
-                       "Este es el perfil de ejemplo de la demo: revisalo y confirmá.")
+            if modo == "demo" and st.button("Usar el perfil de ejemplo (demo)"):
+                _hacer(api.post, f"/conversaciones/{conv_id}/perfil/demo")
     elif not mensajes:
         with st.chat_message("assistant"):
-            st.markdown(f"¡Hola{', ' + perfil.nombre.split()[0] if perfil.nombre else ''}! Contame qué buscás: "
+            nombre = (perfil.get("nombre") or "").split()
+            st.markdown(f"¡Hola{', ' + nombre[0] if nombre else ''}! Contame qué buscás: "
                         "*buscame algo de atención al cliente remoto*, *¿hay vacantes de backend?*…")
 
     for mensaje in mensajes:
         with st.chat_message("user" if mensaje["role"] == "user" else "assistant"):
-            if mensaje["tipo"] == "perfil_borrador":
+            tipo = mensaje["tipo"]
+            if tipo == "perfil_borrador":
                 mensaje_perfil(mensaje, vigente=mensaje["id"] == ultimo_borrador)
-                continue
-            {"vacantes": mensaje_vacantes, "propuesta": mensaje_propuesta, "cv": mensaje_cv,
-             "pregunta_preferencia": mensaje_pregunta}.get(mensaje["tipo"], lambda m: st.markdown(m["content"]))(mensaje)
-            if mensaje["tipo"] == "cv_final":
-                botones_descarga(mensaje["datos"]["vacante_id"], f"{mensaje['id']}")
+            elif tipo == "vacantes":
+                mensaje_vacantes(mensaje, tarjetas)
+            elif tipo == "propuesta":
+                mensaje_propuesta(mensaje)
+            elif tipo == "cv":
+                mensaje_cv(mensaje)
+            elif tipo == "pregunta_preferencia":
+                mensaje_pregunta(mensaje)
+            else:
+                st.markdown(mensaje["content"])
+            if tipo == "cv_final" and mensaje["datos"]["vacante_id"] in finales:
+                botones_descarga(finales[mensaje["datos"]["vacante_id"]], f"{mensaje['id']}")
 
 
 def entrada_del_chat() -> None:
@@ -401,85 +450,84 @@ def entrada_del_chat() -> None:
     if entrada:
         archivos = list(entrada.files or [])
         if archivos:
-            _hacer(conversacion.cargar_cv, archivos[0].name, archivos[0].getvalue())
+            archivo = archivos[0]
+            _hacer(api.post, f"/conversaciones/{conv_id}/cv",
+                   files={"archivo": (archivo.name, archivo.getvalue(), archivo.type or "application/octet-stream")})
         elif entrada.text:
-            _hacer_en_vivo(conversacion.pedir, entrada.text)
+            _hacer_en_vivo(f"/conversaciones/{conv_id}/pedidos/stream", {"texto": entrada.text})
 
 
 # ---------------------------------------------------------------------------
-# Panel "🔍 Qué está haciendo Scout" (scout/inspeccion.py)
+# Panel "🔍 Qué está haciendo Scout" (GET /conversaciones/{id}/inspeccion)
 # ---------------------------------------------------------------------------
 
 def panel_inspeccion() -> None:
     st.markdown("#### 🔍 Qué está haciendo Scout")
-    run_id = inspeccion.ultimo_run(agente.repo, USUARIO, conv_id)
+    datos = api.get(f"/conversaciones/{conv_id}/inspeccion")
     st.caption("Último pedido de esta conversación. Se actualiza después de cada acción tuya; "
                "mientras Scout trabaja, el progreso se ve en vivo en el chat.")
-    if run_id is None:
+    if datos["run_id"] is None:
         st.info("Todavía no hay pedidos en esta conversación.")
-    else:
-        eventos = inspeccion.eventos_del_run(agente.traces, run_id)
-        traza, estado, contexto, memoria = st.tabs(["Traza", "State", "Contexto", "Memoria"])
-        with traza:
-            st.caption(f"Event log del pedido `{run_id}` ({len(eventos)} eventos)")
-            st.dataframe(inspeccion.traza_legible(eventos), hide_index=True, width="stretch")
-        with estado:
-            resumen = inspeccion.estado_legible(agente.estado(run_id),
-                                                input_usd_per_million=agente.settings.input_usd_per_million,
-                                                output_usd_per_million=agente.settings.output_usd_per_million)
-            st.caption(f"Checkpoint del thread `{agente.repo.thread_de(run_id)}`")
-            m1, m2, m3 = st.columns(3)
-            m1.metric("Pasos", resumen["pasos"])
-            m2.metric("Tools", resumen["tool_calls"])
-            m3.metric("Costo USD", f"{resumen['costo_usd']:.4f}")
-            st.write(f"**Próximo nodo:** `{resumen['proximo_nodo']}`"
-                     + (f" — esperando {resumen['esperando']}" if resumen["esperando"] else ""))
-            if resumen["accion_pendiente"]:
-                st.write("**Acción pendiente:**")
-                st.json(resumen["accion_pendiente"])
-            st.write("**Observaciones en el state:**")
-            for observacion in resumen["observaciones"]:
-                st.caption(f"• {observacion}")
-        with contexto:
-            ultimo = inspeccion.contexto_del_ultimo_paso(eventos)
-            if ultimo:
-                st.caption(f"Lo que leyó el agente en el paso {ultimo['paso']}: "
-                           f"{ultimo['usados']} de {ultimo['presupuesto']} tokens")
-                st.dataframe(ultimo["secciones"], hide_index=True, width="stretch")
-                if ultimo["descartadas"]:
-                    st.warning("Descartadas por presupuesto: " + ", ".join(ultimo["descartadas"]))
-        with memoria:
-            st.caption("Memoria persistente (compartida entre conversaciones). El contacto no se muestra.")
-            st.dataframe(inspeccion.memoria_legible(agente.memory), hide_index=True, width="stretch")
-    if run_id is None:
         st.caption("Memoria persistente (compartida entre conversaciones):")
-        st.dataframe(inspeccion.memoria_legible(agente.memory), hide_index=True, width="stretch")
+        st.dataframe(datos["memoria"], hide_index=True, width="stretch")
+        return
+    traza, estado, contexto, memoria_tab = st.tabs(["Traza", "State", "Contexto", "Memoria"])
+    with traza:
+        st.caption(f"Event log del pedido `{datos['run_id']}` ({len(datos['traza'])} eventos)")
+        st.dataframe(datos["traza"], hide_index=True, width="stretch")
+    with estado:
+        resumen = datos["estado"]
+        st.caption(f"Checkpoint del thread `{datos['thread_id']}`")
+        m1, m2, m3 = st.columns(3)
+        m1.metric("Pasos", resumen["pasos"])
+        m2.metric("Tools", resumen["tool_calls"])
+        m3.metric("Costo USD", f"{resumen['costo_usd']:.4f}")
+        st.write(f"**Próximo nodo:** `{resumen['proximo_nodo']}`"
+                 + (f" — esperando {resumen['esperando']}" if resumen["esperando"] else ""))
+        if resumen["accion_pendiente"]:
+            st.write("**Acción pendiente:**")
+            st.json(resumen["accion_pendiente"])
+        st.write("**Observaciones en el state:**")
+        for observacion in resumen["observaciones"]:
+            st.caption(f"• {observacion}")
+    with contexto:
+        ultimo = datos["contexto"]
+        if ultimo:
+            st.caption(f"Lo que leyó el agente en el paso {ultimo['paso']}: "
+                       f"{ultimo['usados']} de {ultimo['presupuesto']} tokens")
+            st.dataframe(ultimo["secciones"], hide_index=True, width="stretch")
+            if ultimo["descartadas"]:
+                st.warning("Descartadas por presupuesto: " + ", ".join(ultimo["descartadas"]))
+    with memoria_tab:
+        st.caption("Memoria persistente (compartida entre conversaciones). El contacto no se muestra.")
+        st.dataframe(datos["memoria"], hide_index=True, width="stretch")
 
 
 # ---------------------------------------------------------------------------
 # Página: conversaciones en la barra lateral; un chat por conversación
 # ---------------------------------------------------------------------------
 
-agente.repo.migrar_sin_conversacion(USUARIO)
-conversaciones = agente.repo.listar_conversaciones(USUARIO)
-ids = [c["conv_id"] for c in conversaciones]
-if st.session_state.get("conv_id") not in ids:
-    st.session_state["conv_id"] = ids[0] if ids else agente.repo.crear_conversacion(USUARIO)
-    conversaciones = conversaciones or agente.repo.listar_conversaciones(USUARIO)
+conversaciones = api.get("/conversaciones")
+if st.session_state.get("conv_id") not in {c["conv_id"] for c in conversaciones}:
+    if not conversaciones:
+        conversaciones = [api.post("/conversaciones")]
+    st.session_state["conv_id"] = conversaciones[0]["conv_id"]
 conv_id = st.session_state["conv_id"]
 
-conversacion = Conversacion(agente, conv_id)
-conversacion.sincronizar_pendientes()
+# Pausas que quedaron sin mensaje (por ejemplo, tras una caída): una vez por conversación y sesión.
+sincronizadas = st.session_state.setdefault("sincronizadas", set())
+if conv_id not in sincronizadas:
+    api.post(f"/conversaciones/{conv_id}/sincronizar")
+    sincronizadas.add(conv_id)
 
 with st.sidebar:
     st.divider()
     if st.button("➕ Nueva conversación", width="stretch"):
-        st.session_state["conv_id"] = agente.repo.crear_conversacion(USUARIO)
+        st.session_state["conv_id"] = api.post("/conversaciones")["conv_id"]
         st.rerun()
     st.caption("Conversaciones · tu perfil y tus CVs se comparten entre todas")
     for c in conversaciones:
-        pausas = len(agente.pendientes(conversacion_id=c["conv_id"])) if perfil else 0
-        etiqueta = ("⏸ " if pausas else "💬 ") + (c["titulo"] or "Conversación nueva")
+        etiqueta = ("⏸ " if c["pendientes"] else "💬 ") + (c["titulo"] or "Conversación nueva")
         if c["conv_id"] == conv_id:
             st.markdown(f"**▸ {etiqueta}**")
         elif st.button(etiqueta, key=f"conv-{c['conv_id']}", width="stretch"):
@@ -488,30 +536,30 @@ with st.sidebar:
             st.rerun()
     if len(conversaciones) > 1 and st.checkbox("Borrar esta conversación", key="borrar_conv") \
             and st.button("🗑️ Confirmar borrado"):
-        agente.repo.borrar_conversacion(USUARIO, conv_id)
+        api.delete(f"/conversaciones/{conv_id}")
         st.session_state.pop("conv_id", None)
         st.rerun()
 
     if perfil is not None:
         st.divider()
         if st.button("👤 Ver o editar mi perfil"):
-            _hacer(conversacion.editar_perfil)
+            _hacer(api.post, f"/conversaciones/{conv_id}/perfil/edicion")
         st.caption("Para actualizar tu CV, adjuntalo en el chat con el 📎.")
-        finales = agente.repo.cvs_finales(USUARIO)
+        finales = api.get("/cvs")
         with st.expander(f"📄 Mis CVs ({len(finales)})"):
-            for cv in finales or []:
-                vacante = agente.repo.obtener_vacante(cv.vacante_id)
-                st.write(f"**{vacante.titulo} · {vacante.empresa}**" if vacante else cv.vacante_id)
-                botones_descarga(cv.vacante_id, f"lateral-{cv.vacante_id}")
+            for cv in finales:
+                st.write(f"**{cv['titulo']} · {cv['empresa']}**" if cv.get("titulo") else cv["vacante_id"])
+                botones_descarga(cv, f"lateral-{cv['vacante_id']}")
             if not finales:
                 st.caption("Cuando aceptes un CV adaptado, aparece acá.")
         with st.expander("➕ Pegar una vacante"):
             texto = st.text_area("Texto de la vacante", height=140, key="texto_manual")
             url = st.text_input("Link (opcional)", key="url_manual")
             if st.button("Registrar y evaluar"):
-                _hacer(conversacion.pegar_vacante, texto, url or None)
+                _hacer(api.post, f"/conversaciones/{conv_id}/vacantes", {"texto": texto, "url": url or None})
     st.divider()
     ver_panel = st.toggle("🔍 Qué está haciendo Scout", key="ver_panel")
+    st.caption(f"API: `{api.base_url}` · [Swagger]({api.base_url}/docs)")
 
 if ver_panel:
     columna_chat, columna_panel = st.columns([2, 1], gap="large")

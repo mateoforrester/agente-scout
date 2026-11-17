@@ -1,30 +1,47 @@
 {
   "proyecto": "scout",
   "etapa": "api_y_despliegue (C14)",
-  "generado_utc": "2026-11-16T23:36:21.040638+00:00",
+  "generado_utc": "2026-11-17T00:41:18.106300+00:00",
   "modo": "demo (LLM simulado, vacantes ficticias)",
   "arquitectura": {
     "transporte": "FastAPI",
     "servicio": "ScoutService",
     "dominio": "ScoutAgent + LangGraph",
-    "ui": "Streamlit (en el mismo proceso que el agente; comparte los datos con la API)",
+    "ui": "Streamlit, cliente HTTP de la API (no importa el agente)",
+    "ui_no_importa_el_agente": true,
     "checkpointer": "SqliteSaver"
   },
   "api": {
     "endpoints": [
+      "DELETE /conversaciones/{conv_id}",
+      "DELETE /datos",
       "GET /arquitectura",
       "GET /conversaciones",
+      "GET /conversaciones/{conv_id}/inspeccion",
       "GET /conversaciones/{conv_id}/mensajes",
+      "GET /cvs",
+      "GET /cvs/{vacante_id}/markdown",
+      "GET /cvs/{vacante_id}/pdf",
       "GET /health/live",
       "GET /health/ready",
       "GET /perfil",
       "GET /runs/{run_id}",
       "GET /runs/{run_id}/eventos",
       "GET /runs/{run_id}/eventos/stream",
+      "GET /vacantes",
       "POST /conversaciones",
       "POST /conversaciones/{conv_id}/adaptaciones",
+      "POST /conversaciones/{conv_id}/adaptaciones/stream",
+      "POST /conversaciones/{conv_id}/cv",
+      "POST /conversaciones/{conv_id}/feedback",
       "POST /conversaciones/{conv_id}/pedidos",
       "POST /conversaciones/{conv_id}/pedidos/stream",
+      "POST /conversaciones/{conv_id}/perfil/confirmacion",
+      "POST /conversaciones/{conv_id}/perfil/demo",
+      "POST /conversaciones/{conv_id}/perfil/edicion",
+      "POST /conversaciones/{conv_id}/preferencias/respuesta",
+      "POST /conversaciones/{conv_id}/sincronizar",
+      "POST /conversaciones/{conv_id}/vacantes",
       "POST /runs/{run_id}/decisiones",
       "POST /runs/{run_id}/decisiones/stream"
     ],
@@ -40,7 +57,12 @@
       "cv_guardado_tras_aprobar": true,
       "eventos_json_igual_sse": true,
       "progreso_en_vivo": true,
-      "perfil_sin_contacto": true
+      "perfil_sin_contacto": true,
+      "cv_pdf": true,
+      "inspeccion": true,
+      "mensajes_con_pausa_activa": true,
+      "borrar_todo_exige_confirmar": true,
+      "swagger_con_respuestas": true
     },
     "codigos_observados": [
       200,
@@ -67,11 +89,11 @@
     "limites": [
       "sin autenticación (solo 127.0.0.1)",
       "un solo worker (SQLite)",
-      "sin cola de background",
-      "la carga del CV solo desde la app"
+      "sin cola de background"
     ]
   },
   "definition_of_done": {
-    "pruebas_api": true
+    "pruebas_api": true,
+    "ui_cliente_http": true
   }
 }
