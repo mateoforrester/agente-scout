@@ -23,11 +23,11 @@ from __future__ import annotations
 
 from pathlib import Path
 import tempfile
-from typing import Any
+from typing import Any, Callable
 
 from .agent import ScoutAgent
 from .feedback import PreferenciaPropuesta, confirmar_preferencia, proponer_preferencia
-from .hitl import ProposedAction, decision_for
+from .hitl import HumanDecision, ProposedAction, decision_for
 from .llm.providers import correr_async
 from .onboarding import CVIlegibleError, diferencias_de_perfil, extraer_perfil, leer_cv
 from .schemas import Feedback, Perfil, Preferencias, Vacante
@@ -137,29 +137,42 @@ class Conversacion:
 
     # -- lo que hace el usuario -------------------------------------------------
 
-    def pedir(self, texto: str):
+    def pedir(self, texto: str, *, al_progresar: Callable[[dict], None] | None = None):
         """Mensaje del usuario en el chat (el runner guarda el pedido y la respuesta de texto)."""
         if self.conv_id:
             self.repo.titular_conversacion(self.conv_id, texto)
-        respuesta = self.agente.pedir(texto, conversacion_id=self.conv_id)
+        respuesta = self.agente.pedir(texto, conversacion_id=self.conv_id, al_progresar=al_progresar)
         if respuesta.stop_reason == "preferencias_vencidas":
             self.editar_perfil("Algunas preferencias vencieron: revisalas y confirmá para que pueda buscar.")
         self._publicar(respuesta, desde=0)
         return respuesta
 
-    def responder(self, run_id: str, pendiente: dict, decision: str, *, etiqueta: str, **kwargs: Any):
-        """Decisión del usuario sobre una pausa (aprobar, rechazar, editar, aceptar, descartar)."""
+    def responder(self, run_id: str, pendiente: dict, decision: str, *, etiqueta: str,
+                  al_progresar: Callable[[dict], None] | None = None, **kwargs: Any):
+        """Decisión del usuario sobre una pausa (aprobar, rechazar, editar, aceptar, descartar).
+
+        Lo usan los botones del chat: la decisión se arma con la versión que el usuario está viendo.
+        """
+        humana = decision_for(ProposedAction(**pendiente["accion"]), decision, actor="usuario", **kwargs)
+        return self.responder_decision(run_id, humana, etiqueta=etiqueta, al_progresar=al_progresar)
+
+    def responder_decision(self, run_id: str, humana: HumanDecision, *, etiqueta: str,
+                           al_progresar: Callable[[dict], None] | None = None):
+        """Decisión ya armada (la usa la API): se reanuda con **esa** versión y hash, sin rearmarla.
+
+        Así una aprobación vieja no se "actualiza" sola: la valida el grafo (C11) y, antes, el
+        servicio de la API (409, C14 p20).
+        """
         self._decir(etiqueta, role="user", run_id=run_id, tipo="decision")
-        humana = decision_for(ProposedAction(**pendiente["accion"]), decision, actor="usuario", **kwargs).model_dump()
         desde = len(self.agente.traces.read_all(run_id=run_id))
-        respuesta = self.agente.responder(run_id, humana)
+        respuesta = self.agente.responder(run_id, humana.model_dump(), al_progresar=al_progresar)
         self._publicar(respuesta, desde=desde)
         return respuesta
 
-    def adaptar_cv(self, vacante: Vacante):
+    def adaptar_cv(self, vacante: Vacante, *, al_progresar: Callable[[dict], None] | None = None):
         """Botón "Adaptar CV" de una tarjeta: pedido explícito, no se repregunta la intención."""
         self._decir(f"Adaptame el CV para {vacante.titulo} · {vacante.empresa}", role="user", tipo="decision")
-        respuesta = self.agente.adaptar_cv(vacante.id, conversacion_id=self.conv_id)
+        respuesta = self.agente.adaptar_cv(vacante.id, conversacion_id=self.conv_id, al_progresar=al_progresar)
         self._publicar(respuesta, desde=0)
         return respuesta
 

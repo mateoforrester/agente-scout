@@ -10,6 +10,10 @@ el agente real y las fuentes configuradas.
 La interfaz no tiene lógica propia: llama al agente (`ScoutAgent`), al repo y a la memoria. Las
 decisiones del usuario (aprobar, editar, rechazar) viajan como `HumanDecision` atadas a la
 versión de la propuesta, así que un doble click o un rerun de Streamlit no repiten efectos.
+
+El agente se arma con la misma fábrica que la API (`scout/app_factory.py`) y los dos comparten
+los datos: lo que se hace por la API aparece en este chat (C14, "dos clientes, un agente").
+Mientras el agente trabaja, un recuadro muestra cada paso **en vivo** (`progreso.emitir`).
 """
 
 from __future__ import annotations
@@ -23,16 +27,14 @@ RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ / "src"))
 
 from scout import inspeccion  # noqa: E402
-from scout.agent import ScoutAgent  # noqa: E402
+from scout.app_factory import AgenteArmado, crear_agente  # noqa: E402
 from scout.chat import Conversacion  # noqa: E402
-from scout.config import ScoutSettings  # noqa: E402
-from scout.demo import perfil_demo, proveedor_demo  # noqa: E402
+from scout.demo import perfil_demo  # noqa: E402
 from scout.exportar import cv_a_pdf  # noqa: E402
 from scout.hitl import ProposedAction  # noqa: E402
 from scout.schemas import Perfil, Preferencias  # noqa: E402
 from scout.vacante_manual import VacanteManualError  # noqa: E402
 
-USUARIO = "local"  # Scout es de un solo usuario; la memoria igual va con namespace por usuario.
 MODALIDADES = {"remoto": "Remoto", "hibrido": "Híbrido", "presencial": "Presencial"}
 SENIORITIES = ["", "trainee", "junior", "semi_senior", "senior", "lead"]
 ICONO = {"avanzar": "✅", "revisar": "⚠️", "descartar": "⛔"}
@@ -45,27 +47,16 @@ st.set_page_config(page_title="Scout", page_icon="🧭", layout="wide")
 # Agente (uno por proceso de Streamlit)
 # ---------------------------------------------------------------------------
 
-def _settings() -> ScoutSettings:
-    for env in (RAIZ / ".env", RAIZ.parent / ".env"):
-        if env.exists():
-            return ScoutSettings.from_env(env)
-    return ScoutSettings()
-
-
 @st.cache_resource
-def obtener_agente() -> tuple[ScoutAgent, bool, bool]:
-    """Agente + (¿Gemini real?, ¿vacantes reales?)."""
-    settings = _settings()
-    if settings.use_real_gemini:
-        # Con Gemini real se buscan vacantes reales, salvo que SCOUT_OFFLINE se haya fijado a propósito.
-        if "scout_offline" not in settings.model_fields_set:
-            settings = settings.model_copy(update={"scout_offline": False})
-        return ScoutAgent(settings, USUARIO), True, not settings.scout_offline
-    demo = settings.model_copy(update={"scout_offline": True})
-    return ScoutAgent(demo, USUARIO, provider=proveedor_demo()), False, False
+def obtener_agente() -> AgenteArmado:
+    """El agente del proceso (Gemini real o modo demo, según el `.env`), el mismo que usa la API."""
+    return crear_agente()
 
 
-agente, modo_vivo, vacantes_reales = obtener_agente()
+_armado = obtener_agente()
+agente, modo_vivo, vacantes_reales = _armado.agente, _armado.modo_vivo, _armado.vacantes_reales
+# Scout es de un solo usuario (`SCOUT_USER_ID`); la memoria igual va con namespace por usuario.
+USUARIO = agente.user_id
 
 
 def _filas(valor) -> list[dict]:
@@ -218,6 +209,20 @@ def _hacer(accion, *args, **kwargs) -> None:
     st.rerun()
 
 
+def _hacer_en_vivo(accion, *args, **kwargs) -> None:
+    """Como `_hacer`, pero para lo que corre el agente: muestra cada paso mientras trabaja."""
+    with st.status("Scout está trabajando…", expanded=True) as estado:
+        def al_progresar(evento: dict) -> None:
+            if evento.get("tipo") == "progreso":
+                estado.update(label=f"{evento['mensaje']}…")
+                estado.write(f"• {evento['mensaje']}")
+
+        respuesta = accion(*args, al_progresar=al_progresar, **kwargs)
+        pausa = getattr(respuesta, "estado", None) == "esperando_decision"
+        estado.update(label="Esperando tu decisión" if pausa else "Listo", state="complete", expanded=False)
+    st.rerun()
+
+
 def tarjeta_vacante(vacante, resultado, clave: str, ya_vista: bool = False) -> None:
     ev = resultado.evaluacion
     icono = ICONO_STATUS.get(resultado.status, ICONO[resultado.recomendacion])
@@ -234,7 +239,7 @@ def tarjeta_vacante(vacante, resultado, clave: str, ya_vista: bool = False) -> N
         for dato in resultado.falta_info:
             c1.caption(f"└ Falta info: {dato}")
         if not resultado.restricciones_violadas and c2.button("Adaptar CV", key=f"adaptar-{clave}"):
-            _hacer(conversacion.adaptar_cv, vacante)
+            _hacer_en_vivo(conversacion.adaptar_cv, vacante)
         with st.expander("Detalle y feedback"):
             if ev:
                 st.write(ev.justificacion)
@@ -285,9 +290,9 @@ def mensaje_propuesta(mensaje: dict) -> None:
     comentario = st.text_input("Comentario (si rechazás)", key=f"com-{clave}")
     b1, b2 = st.columns(2)
     if b1.button("✅ Sí, adaptalo", key=f"ok-{clave}", type="primary"):
-        _hacer(conversacion.responder, mensaje["datos"]["run_id"], pendiente, "approve", etiqueta="✅ Sí, adaptalo")
+        _hacer_en_vivo(conversacion.responder, mensaje["datos"]["run_id"], pendiente, "approve", etiqueta="✅ Sí, adaptalo")
     if b2.button("✖️ No", key=f"no-{clave}"):
-        _hacer(conversacion.responder, mensaje["datos"]["run_id"], pendiente, "reject",
+        _hacer_en_vivo(conversacion.responder, mensaje["datos"]["run_id"], pendiente, "reject",
                etiqueta="✖️ No" + (f": {comentario}" if comentario else ""), comment=comentario)
 
 
@@ -316,7 +321,7 @@ def mensaje_cv(mensaje: dict) -> None:
         e1, e2 = st.columns(2)
         if e1.button("Guardar edición", key=f"save-{clave}", type="primary"):
             st.session_state.pop("editando", None)
-            _hacer(conversacion.responder, run_id, pendiente, "edit", etiqueta="✏️ Edité el CV",
+            _hacer_en_vivo(conversacion.responder, run_id, pendiente, "edit", etiqueta="✏️ Edité el CV",
                    edited_args={"contenido": editado})
         if e2.button("Cancelar", key=f"cancel-{clave}"):
             st.session_state.pop("editando", None)
@@ -327,12 +332,12 @@ def mensaje_cv(mensaje: dict) -> None:
         st.markdown(contenido)
     b1, b2, b3 = st.columns(3)
     if b1.button("✅ Aceptar", key=f"acc-{clave}", type="primary"):
-        _hacer(conversacion.responder, run_id, pendiente, "approve", etiqueta="✅ Acepto el CV")
+        _hacer_en_vivo(conversacion.responder, run_id, pendiente, "approve", etiqueta="✅ Acepto el CV")
     if b2.button("✏️ Editar", key=f"edit-{clave}"):
         st.session_state["editando"] = clave
         st.rerun()
     if b3.button("🗑️ Descartar", key=f"desc-{clave}"):
-        _hacer(conversacion.responder, run_id, pendiente, "reject", etiqueta="🗑️ Descarto el CV")
+        _hacer_en_vivo(conversacion.responder, run_id, pendiente, "reject", etiqueta="🗑️ Descarto el CV")
 
 
 def botones_descarga(vacante_id: str, clave: str) -> None:
@@ -398,7 +403,7 @@ def entrada_del_chat() -> None:
         if archivos:
             _hacer(conversacion.cargar_cv, archivos[0].name, archivos[0].getvalue())
         elif entrada.text:
-            _hacer(conversacion.pedir, entrada.text)
+            _hacer_en_vivo(conversacion.pedir, entrada.text)
 
 
 # ---------------------------------------------------------------------------
@@ -408,8 +413,8 @@ def entrada_del_chat() -> None:
 def panel_inspeccion() -> None:
     st.markdown("#### 🔍 Qué está haciendo Scout")
     run_id = inspeccion.ultimo_run(agente.repo, USUARIO, conv_id)
-    st.caption("Último pedido de esta conversación. Se actualiza después de cada acción tuya "
-               "(en vivo: `tail -f data/traces.jsonl`).")
+    st.caption("Último pedido de esta conversación. Se actualiza después de cada acción tuya; "
+               "mientras Scout trabaja, el progreso se ve en vivo en el chat.")
     if run_id is None:
         st.info("Todavía no hay pedidos en esta conversación.")
     else:

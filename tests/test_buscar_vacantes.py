@@ -107,7 +107,8 @@ def test_rechazada_no_se_vuelve_a_proponer(tmp_path):
 
 # "Últimos N días" deja afuera lo publicado antes.
 def test_filtro_por_dias(tmp_path):
-    resultado = _ejecutar(tmp_path, [FixtureSource()], dias=1)
+    # Con las fechas originales del fixture: este test fija su propio reloj (AHORA).
+    resultado = _ejecutar(tmp_path, [FixtureSource(fechas_relativas=False)], dias=1)
     ids = resultado.metadata["vacante_ids"]
     assert "fixture:010" in ids  # publicada el 5/11 13:00, dentro de las últimas 24 h
     assert "fixture:001" not in ids  # publicada el 4/11, fuera del último día

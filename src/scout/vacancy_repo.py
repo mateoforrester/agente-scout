@@ -134,6 +134,8 @@ class VacancyRepo:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connection() as conn:
+            # WAL: lectores y un escritor a la vez, entre procesos (queda guardado en el archivo).
+            conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(_SCHEMA)
             # Bases creadas con una versión anterior del schema.
             self._agregar_columna(conn, "runs", "thread_id", "TEXT NOT NULL DEFAULT ''")
@@ -157,7 +159,8 @@ class VacancyRepo:
         Mismo patrón que `MemoryStore` (C10): el context manager de sqlite3 solo maneja
         la transacción, el `finally` libera el archivo.
         """
-        conn = sqlite3.connect(self.path)
+        # timeout = espera si otro proceso (la API o la app) está escribiendo (C14: dos procesos).
+        conn = sqlite3.connect(self.path, timeout=10)
         conn.row_factory = sqlite3.Row
         try:
             with conn:
@@ -450,6 +453,17 @@ class VacancyRepo:
                 (user_id, *params, limite),
             ).fetchall()
         return [row["run_id"] for row in rows]
+
+    def run_del_usuario(self, user_id: str, run_id: str) -> bool:
+        """¿El pedido existe y es de este usuario? (la API responde 404 si no)."""
+        with self._connection() as conn:
+            row = conn.execute("SELECT 1 FROM runs WHERE run_id=? AND user_id=?", (run_id, user_id)).fetchone()
+        return row is not None
+
+    def objetivo_de_run(self, run_id: str) -> str | None:
+        with self._connection() as conn:
+            row = conn.execute("SELECT objetivo FROM runs WHERE run_id=?", (run_id,)).fetchone()
+        return row["objetivo"] if row else None
 
     def conversacion_de_run(self, run_id: str) -> str | None:
         with self._connection() as conn:

@@ -147,12 +147,15 @@ class MemoryStore:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connection() as conn:
+            # WAL: lectores y un escritor a la vez, entre procesos (queda guardado en el archivo).
+            conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(_SCHEMA)
 
     @contextmanager
     def _connection(self):
         """Abre una conexión, confirma o revierte la transacción y siempre cierra."""
-        conn = sqlite3.connect(self.path)
+        # timeout = espera si otro proceso (la API o la app) está escribiendo (C14: dos procesos).
+        conn = sqlite3.connect(self.path, timeout=10)
         conn.row_factory = sqlite3.Row
         try:
             with conn:

@@ -40,6 +40,9 @@ class ExecutionContext(BaseModel):
     role: Role = "candidato"
     allow_drafts: bool = False
     run_id: str = "run-local"
+    # El usuario pidió adaptar el CV (skill `adaptacion-cv`): lo decide la app según el pedido,
+    # nunca el modelo. Si no, una propuesta es iniciativa del agente y tiene reglas más estrictas.
+    pidio_adaptar: bool = False
 
 
 class ToolCall(BaseModel):

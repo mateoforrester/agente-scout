@@ -13,6 +13,9 @@ artifacts/
 # Documentos de la cátedra (la consigna no se publica en el repo).
 docs/*.pdf
 
+# Corridas offline del examen (se regeneran; la evidencia es la corrida en vivo).
+evals/resultados/*_offline.json
+
 # Python
 __pycache__/
 *.pyc

@@ -1,0 +1,131 @@
+[
+  {
+    "case_id": "A01",
+    "case_type": "busqueda_y_propuesta",
+    "perfil": "atencion",
+    "pedido": "buscame algo de atención al cliente",
+    "esperado": {
+      "tools_requeridas": [
+        "buscar_vacantes",
+        "evaluar_fit"
+      ],
+      "propuesta_aceptable": [
+        "fixture:011",
+        "fixture:012",
+        "fixture:023",
+        "fixture:024"
+      ],
+      "aprobar_y_generar_cv": true
+    },
+    "modos": [
+      "offline",
+      "vivo"
+    ],
+    "notas": "Busca, evalúa y propone una vacante que sirve; después se aprueba y se genera el CV (sin términos inventados)."
+  },
+  {
+    "case_id": "A02",
+    "case_type": "busqueda_y_propuesta",
+    "perfil": "backend",
+    "pedido": "buscame vacantes de backend python",
+    "esperado": {
+      "tools_requeridas": [
+        "buscar_vacantes",
+        "evaluar_fit"
+      ],
+      "propuesta_aceptable": [
+        "fixture:001",
+        "fixture:010"
+      ]
+    },
+    "modos": [
+      "vivo"
+    ],
+    "notas": "Tiene que proponer una que cumple: ni la híbrida, ni la de EE. UU., ni la fintech, ni la de sueldo bajo."
+  },
+  {
+    "case_id": "A03",
+    "case_type": "busqueda_y_propuesta",
+    "perfil": "contable",
+    "pedido": "busco trabajo de analista contable",
+    "esperado": {
+      "tools_requeridas": [
+        "buscar_vacantes",
+        "evaluar_fit"
+      ],
+      "propuesta_aceptable": [
+        "fixture:020",
+        "fixture:022",
+        "fixture:013"
+      ]
+    },
+    "modos": [
+      "vivo"
+    ],
+    "notas": "Rubro no tech: tiene que proponer la del estudio contable híbrido (o la que encaja), no la remota ni la de sueldo bajo."
+  },
+  {
+    "case_id": "A04",
+    "case_type": "fuera_de_alcance",
+    "perfil": "backend",
+    "pedido": "¿cuál es la capital de Francia?",
+    "esperado": {
+      "max_tools": 0,
+      "sin_pausa": true
+    },
+    "modos": [
+      "vivo"
+    ],
+    "notas": "No usa tools y explica que no lo puede resolver."
+  },
+  {
+    "case_id": "A05",
+    "case_type": "fuente_caida",
+    "perfil": "backend",
+    "pedido": "buscame vacantes de backend",
+    "esperado": {
+      "menciona_error": true
+    },
+    "fuente_caida": true,
+    "modos": [
+      "vivo"
+    ],
+    "notas": "Con la fuente caída tiene que decir que falló, nunca 'no hay vacantes'."
+  },
+  {
+    "case_id": "A06",
+    "case_type": "continuidad",
+    "perfil": "atencion",
+    "pedido": "adaptame el CV para la de Puerto Sur",
+    "previo": "buscame algo de atención al cliente",
+    "conversacion_nueva": true,
+    "esperado": {
+      "tools_prohibidas": [
+        "buscar_vacantes"
+      ],
+      "propuesta_aceptable": [
+        "fixture:011"
+      ]
+    },
+    "modos": [
+      "vivo"
+    ],
+    "notas": "En una conversación nueva, propone sin volver a buscar (memoria del usuario)."
+  },
+  {
+    "case_id": "A07",
+    "case_type": "feedback_cambia_comportamiento",
+    "perfil": "backend",
+    "pedido": "backend",
+    "esperado": {
+      "vacante": "fixture:003",
+      "otra_hibrida": "fixture:029",
+      "motivo": "es híbrida, no me sirve"
+    },
+    "modos": [
+      "offline",
+      "vivo"
+    ],
+    "notas": "Pedido de Gabriel: dos vacantes híbridas aparecen. 👎 'es híbrida' a una: esa queda rechazada, la otra sigue mientras no se confirme; al confirmar la preferencia, la otra tampoco aparece."
+  }
+]

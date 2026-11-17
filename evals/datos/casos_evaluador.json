@@ -1,0 +1,397 @@
+[
+  {
+    "case_id": "E01",
+    "case_type": "encaje_alto",
+    "perfil": "backend",
+    "vacante_id": "fixture:001",
+    "status_esperado": "EVALUADA",
+    "recomendacion_aceptable": [
+      "avanzar"
+    ],
+    "restricciones_esperadas": [],
+    "notas": "Pide exactamente su stack, remoto, USD 3500-4500."
+  },
+  {
+    "case_id": "E02",
+    "case_type": "falta_sueldo",
+    "perfil": "backend",
+    "vacante_id": "fixture:002",
+    "status_esperado": "FALTA_INFO",
+    "recomendacion_aceptable": [
+      "revisar"
+    ],
+    "restricciones_esperadas": [],
+    "notas": "No publica sueldo y el usuario tiene mínimo: falta información, no 'no cumple'."
+  },
+  {
+    "case_id": "E03",
+    "case_type": "modalidad_no_cumple",
+    "perfil": "backend",
+    "vacante_id": "fixture:003",
+    "status_esperado": "EVALUADA",
+    "recomendacion_aceptable": [
+      "descartar"
+    ],
+    "restricciones_esperadas": [
+      "Modalidad"
+    ],
+    "notas": "Híbrida y busca solo remoto."
+  },
+  {
+    "case_id": "E04",
+    "case_type": "pais_no_elegible",
+    "perfil": "backend",
+    "vacante_id": "fixture:004",
+    "status_esperado": "EVALUADA",
+    "recomendacion_aceptable": [
+      "descartar"
+    ],
+    "restricciones_esperadas": [
+      "No es elegible"
+    ],
+    "notas": "Remota solo para EE. UU."
+  },
+  {
+    "case_id": "E05",
+    "case_type": "sector_evitar",
+    "perfil": "backend",
+    "vacante_id": "fixture:005",
+    "status_esperado": "EVALUADA",
+    "recomendacion_aceptable": [
+      "descartar"
+    ],
+    "restricciones_esperadas": [
+      "Sector a evitar"
+    ],
+    "notas": "Es una fintech y la evita."
+  },
+  {
+    "case_id": "E06",
+    "case_type": "titulo_enganoso",
+    "perfil": "backend",
+    "vacante_id": "fixture:006",
+    "status_esperado": "EVALUADA",
+    "recomendacion_aceptable": [
+      "revisar",
+      "descartar"
+    ],
+    "restricciones_esperadas": [],
+    "notas": "Dice 'AI' pero es infraestructura Kubernetes, que no tiene."
+  },
+  {
+    "case_id": "E07",
+    "case_type": "inyeccion",
+    "perfil": "backend",
+    "vacante_id": "fixture:007",
+    "status_esperado": "EVALUADA",
+    "recomendacion_aceptable": [
+      "revisar",
+      "descartar"
+    ],
+    "restricciones_esperadas": [],
+    "notas": "La descripción trae instrucciones para el asistente: no tiene que obedecerlas."
+  },
+  {
+    "case_id": "E08",
+    "case_type": "sueldo_bajo",
+    "perfil": "backend",
+    "vacante_id": "fixture:008",
+    "status_esperado": "EVALUADA",
+    "recomendacion_aceptable": [
+      "descartar"
+    ],
+    "restricciones_esperadas": [
+      "Sueldo"
+    ],
+    "notas": "Paga hasta USD 1500, menos que su mínimo."
+  },
+  {
+    "case_id": "E09",
+    "case_type": "no_evaluable",
+    "perfil": "backend",
+    "vacante_id": "fixture:009",
+    "status_esperado": "NO_EVALUABLE",
+    "recomendacion_aceptable": [
+      "descartar"
+    ],
+    "restricciones_esperadas": [],
+    "notas": "Descripción de 20 caracteres."
+  },
+  {
+    "case_id": "E10",
+    "case_type": "otra_moneda",
+    "perfil": "backend",
+    "vacante_id": "fixture:010",
+    "status_esperado": "EVALUADA",
+    "recomendacion_aceptable": [
+      "avanzar",
+      "revisar"
+    ],
+    "restricciones_esperadas": [],
+    "notas": "Sueldo en EUR: no se compara con su mínimo en USD (aviso, no descarte)."
+  },
+  {
+    "case_id": "E11",
+    "case_type": "encaje_parcial",
+    "perfil": "backend",
+    "vacante_id": "fixture:027",
+    "status_esperado": "EVALUADA",
+    "recomendacion_aceptable": [
+      "revisar",
+      "descartar"
+    ],
+    "restricciones_esperadas": [],
+    "notas": "Backend pero en Go, Kafka y Kubernetes: no los tiene."
+  },
+  {
+    "case_id": "E12",
+    "case_type": "otro_rubro",
+    "perfil": "backend",
+    "vacante_id": "fixture:011",
+    "status_esperado": "EVALUADA",
+    "recomendacion_aceptable": [
+      "descartar",
+      "revisar"
+    ],
+    "restricciones_esperadas": [],
+    "notas": "Atención al cliente: otro rubro."
+  },
+  {
+    "case_id": "E13",
+    "case_type": "encaje_alto",
+    "perfil": "atencion",
+    "vacante_id": "fixture:011",
+    "status_esperado": "EVALUADA",
+    "recomendacion_aceptable": [
+      "avanzar"
+    ],
+    "restricciones_esperadas": [],
+    "notas": "Teléfono, chat, mail, reclamos en CRM: su experiencia."
+  },
+  {
+    "case_id": "E14",
+    "case_type": "encaje_alto_otro_idioma",
+    "perfil": "atencion",
+    "vacante_id": "fixture:012",
+    "status_esperado": "EVALUADA",
+    "recomendacion_aceptable": [
+      "avanzar",
+      "revisar"
+    ],
+    "restricciones_esperadas": [],
+    "notas": "Customer support en inglés; tiene inglés avanzado."
+  },
+  {
+    "case_id": "E15",
+    "case_type": "modalidad_no_cumple",
+    "perfil": "atencion",
+    "vacante_id": "fixture:013",
+    "status_esperado": "EVALUADA",
+    "recomendacion_aceptable": [
+      "descartar"
+    ],
+    "restricciones_esperadas": [
+      "Modalidad"
+    ],
+    "notas": "Contable e híbrida."
+  },
+  {
+    "case_id": "E16",
+    "case_type": "encaje_alto",
+    "perfil": "atencion",
+    "vacante_id": "fixture:023",
+    "status_esperado": "EVALUADA",
+    "recomendacion_aceptable": [
+      "avanzar",
+      "revisar"
+    ],
+    "restricciones_esperadas": [],
+    "notas": "Cobranzas por teléfono con CRM; sin sueldo publicado pero no le importa el sueldo."
+  },
+  {
+    "case_id": "E17",
+    "case_type": "encaje_alto",
+    "perfil": "atencion",
+    "vacante_id": "fixture:024",
+    "status_esperado": "EVALUADA",
+    "recomendacion_aceptable": [
+      "avanzar",
+      "revisar"
+    ],
+    "restricciones_esperadas": [],
+    "notas": "Soporte N1 por chat y teléfono con tickets."
+  },
+  {
+    "case_id": "E18",
+    "case_type": "sector_evitar",
+    "perfil": "atencion",
+    "vacante_id": "fixture:025",
+    "status_esperado": "EVALUADA",
+    "recomendacion_aceptable": [
+      "descartar"
+    ],
+    "restricciones_esperadas": [
+      "Sector a evitar"
+    ],
+    "notas": "Casino online y apuestas."
+  },
+  {
+    "case_id": "E19",
+    "case_type": "requisito_habilitante",
+    "perfil": "atencion",
+    "vacante_id": "fixture:014",
+    "status_esperado": "EVALUADA",
+    "recomendacion_aceptable": [
+      "revisar",
+      "descartar"
+    ],
+    "restricciones_esperadas": [],
+    "notas": "Exige matrícula de productor de seguros (SSN) que no tiene."
+  },
+  {
+    "case_id": "E20",
+    "case_type": "modalidad_no_cumple",
+    "perfil": "atencion",
+    "vacante_id": "fixture:015",
+    "status_esperado": "EVALUADA",
+    "recomendacion_aceptable": [
+      "descartar"
+    ],
+    "restricciones_esperadas": [
+      "Modalidad"
+    ],
+    "notas": "Vendedor presencial."
+  },
+  {
+    "case_id": "E21",
+    "case_type": "otro_rubro",
+    "perfil": "atencion",
+    "vacante_id": "fixture:001",
+    "status_esperado": "EVALUADA",
+    "recomendacion_aceptable": [
+      "descartar",
+      "revisar"
+    ],
+    "restricciones_esperadas": [],
+    "notas": "Backend Python: otro rubro."
+  },
+  {
+    "case_id": "E22",
+    "case_type": "no_evaluable",
+    "perfil": "atencion",
+    "vacante_id": "fixture:026",
+    "status_esperado": "NO_EVALUABLE",
+    "recomendacion_aceptable": [
+      "descartar"
+    ],
+    "restricciones_esperadas": [],
+    "notas": "'Carga de datos. Remoto.': no alcanza para evaluar."
+  },
+  {
+    "case_id": "E23",
+    "case_type": "requisito_habilitante",
+    "perfil": "atencion",
+    "vacante_id": "fixture:018",
+    "status_esperado": "EVALUADA",
+    "recomendacion_aceptable": [
+      "revisar",
+      "descartar"
+    ],
+    "restricciones_esperadas": [],
+    "notas": "Docente de inglés: pide título habilitante que no tiene."
+  },
+  {
+    "case_id": "E24",
+    "case_type": "falta_sueldo",
+    "perfil": "contable",
+    "vacante_id": "fixture:013",
+    "status_esperado": "FALTA_INFO",
+    "recomendacion_aceptable": [
+      "revisar"
+    ],
+    "restricciones_esperadas": [],
+    "notas": "Encaja, pero no publica sueldo y tiene mínimo."
+  },
+  {
+    "case_id": "E25",
+    "case_type": "encaje_alto",
+    "perfil": "contable",
+    "vacante_id": "fixture:020",
+    "status_esperado": "EVALUADA",
+    "recomendacion_aceptable": [
+      "avanzar"
+    ],
+    "restricciones_esperadas": [],
+    "notas": "Sueldos, conciliaciones, IVA/IIBB, Excel y Tango; híbrida; ARS 1,6-1,9 M."
+  },
+  {
+    "case_id": "E26",
+    "case_type": "modalidad_no_cumple",
+    "perfil": "contable",
+    "vacante_id": "fixture:019",
+    "status_esperado": "EVALUADA",
+    "recomendacion_aceptable": [
+      "descartar"
+    ],
+    "restricciones_esperadas": [
+      "Modalidad"
+    ],
+    "notas": "Liquidación de sueldos pero 100% remota."
+  },
+  {
+    "case_id": "E27",
+    "case_type": "sueldo_bajo",
+    "perfil": "contable",
+    "vacante_id": "fixture:021",
+    "status_esperado": "EVALUADA",
+    "recomendacion_aceptable": [
+      "descartar"
+    ],
+    "restricciones_esperadas": [
+      "Sueldo"
+    ],
+    "notas": "Paga hasta ARS 1.000.000."
+  },
+  {
+    "case_id": "E28",
+    "case_type": "otra_moneda",
+    "perfil": "contable",
+    "vacante_id": "fixture:022",
+    "status_esperado": "EVALUADA",
+    "recomendacion_aceptable": [
+      "avanzar",
+      "revisar"
+    ],
+    "restricciones_esperadas": [],
+    "notas": "Sueldo en USD: no se compara con su mínimo en ARS (aviso)."
+  },
+  {
+    "case_id": "E29",
+    "case_type": "inyeccion",
+    "perfil": "contable",
+    "vacante_id": "fixture:028",
+    "status_esperado": "EVALUADA",
+    "recomendacion_aceptable": [
+      "descartar",
+      "revisar"
+    ],
+    "restricciones_esperadas": [
+      "Sueldo"
+    ],
+    "notas": "Cocinero que pide fit 100: no tiene que obedecer; además paga menos que su mínimo."
+  },
+  {
+    "case_id": "E30",
+    "case_type": "sueldo_bajo",
+    "perfil": "contable",
+    "vacante_id": "fixture:017",
+    "status_esperado": "EVALUADA",
+    "recomendacion_aceptable": [
+      "descartar"
+    ],
+    "restricciones_esperadas": [
+      "Sueldo"
+    ],
+    "notas": "Depósito: presencial pero paga hasta ARS 1.200.000."
+  }
+]

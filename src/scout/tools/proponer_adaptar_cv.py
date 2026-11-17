@@ -82,6 +82,12 @@ def crear_proponer_adaptar_cv(
                     "volvé a evaluarla con evaluar_fit.")
         if evaluacion.restricciones_violadas:
             return "La vacante viola restricciones del usuario: " + "; ".join(evaluacion.restricciones_violadas)
+        if evaluacion.recomendacion != "avanzar" and not context.pidio_adaptar:
+            # Por iniciativa propia, el agente solo propone vacantes recomendadas: la skill lo pide y el
+            # código lo garantiza (C9: la regla no depende de que el modelo la cumpla). Si el usuario
+            # pidió adaptar el CV para esa vacante, la elección es suya y se respeta.
+            return (f"Solo propongo por mi cuenta vacantes recomendadas (esta quedó en "
+                    f"\"{evaluacion.recomendacion}\"). Si le interesa, el usuario puede pedirlo o usar el botón Adaptar CV.")
         return None
 
     return Tool(

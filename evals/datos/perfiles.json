@@ -1,0 +1,157 @@
+{
+  "backend": {
+    "descripcion": "Desarrollador backend semi senior, busca remoto con mínimo USD 3000 y evita fintech.",
+    "perfil": {
+      "nombre": "Ana Ficticia",
+      "seniority": "semi_senior",
+      "resumen": "Desarrolladora backend con 3 años construyendo APIs REST con Python.",
+      "skills": [
+        {
+          "nombre": "Python"
+        },
+        {
+          "nombre": "FastAPI"
+        },
+        {
+          "nombre": "Django"
+        },
+        {
+          "nombre": "PostgreSQL"
+        },
+        {
+          "nombre": "Docker"
+        },
+        {
+          "nombre": "Git"
+        }
+      ],
+      "experiencias": [
+        {
+          "empresa": "Acme",
+          "rol": "Backend Developer",
+          "inicio": "2022-03",
+          "descripcion": "Desarrollé APIs REST con FastAPI y PostgreSQL. Mantuve servicios en Django y armé contenedores con Docker."
+        }
+      ],
+      "educacion": [
+        {
+          "institucion": "UTN",
+          "titulo": "Técnica Superior en Programación",
+          "fin": "2021"
+        }
+      ],
+      "idiomas": [
+        {
+          "idioma": "Inglés",
+          "nivel": "B2"
+        },
+        {
+          "idioma": "Español",
+          "nivel": "Nativo"
+        }
+      ]
+    },
+    "preferencias": {
+      "modalidad": [
+        "remoto"
+      ],
+      "sueldo_minimo": 3000,
+      "moneda": "USD",
+      "pais_residencia": "AR",
+      "roles_buscados": [
+        "Backend Developer"
+      ],
+      "sectores_evitar": [
+        "fintech"
+      ]
+    }
+  },
+  "atencion": {
+    "descripcion": "Atención al cliente con 4 años de experiencia, busca remoto, sin mínimo de sueldo, evita apuestas.",
+    "perfil": null,
+    "preferencias": {
+      "modalidad": [
+        "remoto"
+      ],
+      "pais_residencia": "AR",
+      "roles_buscados": [
+        "Atención al cliente"
+      ],
+      "sectores_evitar": [
+        "apuestas"
+      ]
+    }
+  },
+  "contable": {
+    "descripcion": "Analista contable con matrícula, busca híbrido o presencial con mínimo ARS 1.500.000.",
+    "perfil": {
+      "nombre": "Laura Ficticia",
+      "seniority": "semi_senior",
+      "resumen": "Contadora con 4 años en estudio contable: sueldos, conciliaciones e impuestos de pymes.",
+      "skills": [
+        {
+          "nombre": "Excel"
+        },
+        {
+          "nombre": "Liquidación de sueldos"
+        },
+        {
+          "nombre": "Conciliaciones bancarias"
+        },
+        {
+          "nombre": "Tango Gestión"
+        },
+        {
+          "nombre": "IVA"
+        },
+        {
+          "nombre": "Ingresos Brutos"
+        }
+      ],
+      "experiencias": [
+        {
+          "empresa": "Estudio Ríos",
+          "rol": "Asistente contable",
+          "inicio": "2021-02",
+          "descripcion": "Liquidé sueldos de 40 empleados, preparé conciliaciones bancarias y las declaraciones de IVA e Ingresos Brutos de clientes pyme."
+        }
+      ],
+      "educacion": [
+        {
+          "institucion": "UBA",
+          "titulo": "Contadora Pública",
+          "fin": "2020"
+        }
+      ],
+      "certificaciones": [
+        {
+          "nombre": "Matrícula de Contadora Pública",
+          "emisor": "CPCECABA",
+          "anio": 2021
+        }
+      ],
+      "idiomas": [
+        {
+          "idioma": "Español",
+          "nivel": "Nativo"
+        },
+        {
+          "idioma": "Inglés",
+          "nivel": "Intermedio"
+        }
+      ]
+    },
+    "preferencias": {
+      "modalidad": [
+        "hibrido",
+        "presencial"
+      ],
+      "sueldo_minimo": 1500000,
+      "moneda": "ARS",
+      "pais_residencia": "AR",
+      "roles_buscados": [
+        "Analista contable"
+      ]
+    }
+  }
+}

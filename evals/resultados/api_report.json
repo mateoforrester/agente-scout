@@ -1,0 +1,77 @@
+{
+  "proyecto": "scout",
+  "etapa": "api_y_despliegue (C14)",
+  "generado_utc": "2026-11-16T23:36:21.040638+00:00",
+  "modo": "demo (LLM simulado, vacantes ficticias)",
+  "arquitectura": {
+    "transporte": "FastAPI",
+    "servicio": "ScoutService",
+    "dominio": "ScoutAgent + LangGraph",
+    "ui": "Streamlit (en el mismo proceso que el agente; comparte los datos con la API)",
+    "checkpointer": "SqliteSaver"
+  },
+  "api": {
+    "endpoints": [
+      "GET /arquitectura",
+      "GET /conversaciones",
+      "GET /conversaciones/{conv_id}/mensajes",
+      "GET /health/live",
+      "GET /health/ready",
+      "GET /perfil",
+      "GET /runs/{run_id}",
+      "GET /runs/{run_id}/eventos",
+      "GET /runs/{run_id}/eventos/stream",
+      "POST /conversaciones",
+      "POST /conversaciones/{conv_id}/adaptaciones",
+      "POST /conversaciones/{conv_id}/pedidos",
+      "POST /conversaciones/{conv_id}/pedidos/stream",
+      "POST /runs/{run_id}/decisiones",
+      "POST /runs/{run_id}/decisiones/stream"
+    ],
+    "pruebas": {
+      "health_live": true,
+      "health_ready": true,
+      "crear_run_201": true,
+      "leer_run_200": true,
+      "validacion_422": true,
+      "inexistente_404": true,
+      "aprobacion_vieja_409": true,
+      "edicion_versionada": true,
+      "cv_guardado_tras_aprobar": true,
+      "eventos_json_igual_sse": true,
+      "progreso_en_vivo": true,
+      "perfil_sin_contacto": true
+    },
+    "codigos_observados": [
+      200,
+      201,
+      404,
+      409,
+      422
+    ]
+  },
+  "hitl": {
+    "version_inicial": 1,
+    "version_editada": 2,
+    "aprobacion_vieja_rechazada": true,
+    "estado_final": "terminado"
+  },
+  "eventos": {
+    "json": 29,
+    "replay_sse": 29,
+    "en_vivo": "SSE con progreso durante la ejecución (/pedidos/stream, /decisiones/stream)"
+  },
+  "despliegue": {
+    "docker_compose": "verificado",
+    "streamlit_navegador": "manual_pending",
+    "limites": [
+      "sin autenticación (solo 127.0.0.1)",
+      "un solo worker (SQLite)",
+      "sin cola de background",
+      "la carga del CV solo desde la app"
+    ]
+  },
+  "definition_of_done": {
+    "pruebas_api": true
+  }
+}

@@ -1,0 +1,57 @@
+# Scout con Docker Compose (C14 p26-29): la API y la interfaz, la misma imagen, un volumen.
+#
+#   docker compose up --build -d     # levanta todo
+#   docker compose ps                # los dos servicios tienen que quedar "healthy"
+#   http://localhost:8501            # la app (chat)
+#   http://localhost:8000/docs       # la API (Swagger)
+#   docker compose restart api       # el pedido sigue ahí: está en el volumen
+#   docker compose down              # apaga (sin -v: el volumen y tus datos quedan)
+#   SCOUT_API_PORT=8010 docker compose up -d   # si el 8000 (o el 8501) ya está ocupado
+#
+# Sin .env (o sin GEMINI_API_KEY) corre en modo demo: vacantes ficticias y un modelo simulado.
+
+services:
+  api:
+    build: .
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      SCOUT_DATA_DIR: /app/runtime
+    ports:
+      # Solo desde esta computadora (la API no tiene autenticación). Puerto cambiable si está ocupado.
+      - "127.0.0.1:${SCOUT_API_PORT:-8000}:8000"
+    volumes:
+      - scout_runtime:/app/runtime
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ready')"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  ui:
+    build: .
+    command: ["streamlit", "run", "app/streamlit_app.py", "--server.address=0.0.0.0", "--server.port=8501",
+              "--server.headless=true", "--browser.gatherUsageStats=false"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      SCOUT_DATA_DIR: /app/runtime
+    ports:
+      - "127.0.0.1:${SCOUT_UI_PORT:-8501}:8501"
+    # Comparte el volumen con la API: un pedido hecho en la app se consulta y se decide por la
+    # API, y al revés (C14 Parada E). La app llama al agente en su propio proceso (PARCIAL_2 §13).
+    volumes:
+      - scout_runtime:/app/runtime
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  scout_runtime:

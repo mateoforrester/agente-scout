@@ -9,7 +9,7 @@ Trabajo Final Integrador · Mateo Forrester (trabajo individual)
 > la sección 14 separa lo que es patrón de clase, lo que es código de dominio y lo que es decisión
 > propia.
 >
-> Última actualización: 7/11/2026.
+> Última actualización: 16/11/2026 (API, Docker y progreso en vivo, con la Clase 14).
 
 ---
 
@@ -37,6 +37,7 @@ posteriores y de lo que mostró probar el agente con un CV real:
 | Salida de tools | Estructurada | Contrato uniforme `ok` + `status` + `error_code` en toda observation | C9 p10, C13 p24, p33 |
 | Elegibilidad | Modalidad | Modalidad + país de residencia ("remoto" no siempre es "desde Argentina") | Diseño |
 | Quién decide qué | Implícito | Tabla explícita agente / código / usuario (sección 3.5) | Recomendación de Gabriel |
+| **Interfaz y despliegue** | Streamlit | Streamlit + **API FastAPI** (Swagger, HITL por HTTP, eventos SSE) + **Docker Compose** con volumen y health checks; progreso del agente **en vivo** | C14 p5-30; agente de referencia de C13 |
 
 ---
 
@@ -293,7 +294,7 @@ Decisiones del grafo:
 | Cómo redactar el CV adaptado y qué resaltar | ✅ | | |
 | Si el CV generado exagera o le falta algo que la vacante pide (revisor) | ✅ | | |
 | **Qué skill cargar según el pedido** (selector explicable, con fallback) | | ✅ | |
-| Qué tools están disponibles en cada momento (`allowed_tools`) | | ✅ | |
+| Qué tools están disponibles en cada momento (`allowed_tools`: estado del pedido ∩ tools de la skill) | | ✅ | |
 | Si una llamada está autorizada (policy, guards) | | ✅ | |
 | Prefiltro de vacantes (sin relación con el perfil ni con la búsqueda, país, modalidad o sueldo conocidos que no cumplen) | | ✅ | |
 | Deduplicación entre fuentes | | ✅ | |
@@ -339,11 +340,89 @@ src/scout/
 ├── vacante_manual.py  # vacante pegada a mano → Vacante (C2)
 ├── exportar.py        # CV aceptado → PDF, desde el mismo Markdown del preview
 ├── demo.py            # modo demo sin API key (LLM simulado, C3)
-└── vacancy_repo.py    # vacantes, evaluaciones, feedback, CV, acciones, runs y chat
+├── vacancy_repo.py    # vacantes, evaluaciones, feedback, CV, acciones, runs y chat
+├── app_factory.py     # arma el agente (real o demo) igual para la app y la API
+├── servicio.py        # servicio de aplicación: operaciones del caso de uso (C14)
+└── api.py             # API HTTP con FastAPI: rutas, contratos y códigos (C14)
+agent/progreso.py      # progreso en vivo con get_stream_writer (agente de referencia de C13)
 app/streamlit_app.py   # interfaz: onboarding, chat, vacantes, propuestas y CV, mis CVs, perfil
 skills/                # busqueda-laboral/, adaptacion-cv/ (SKILL.md + references/)
-scripts/               # exportar_grafo.py, crear_cv_ficticio.py, probar_cv.py
+scripts/               # exportar_grafo.py, crear_cv_ficticio.py, probar_cv.py, inspeccionar.py, reporte_api.py
+Dockerfile, docker-compose.yml   # despliegue reproducible (C14)
 ```
+
+### 3.7 Capas de aplicación: API, servicio, agente e interfaz (C14)
+
+> *"No agregamos inteligencia al agente; aprendemos a poner las capacidades existentes al
+> alcance de otros usuarios y aplicaciones."* — C14 p1.
+
+C14 p5 separa cinco responsabilidades. En Scout:
+
+| Responsabilidad (C14 p5) | En Scout | Qué NO hace |
+|---|---|---|
+| Dominio agéntico | `ScoutAgent` + grafo de LangGraph, tools, skills, `hitl.py` | No sabe que existe HTTP |
+| Servicio de aplicación | `servicio.py` (`ScoutService`): conversaciones, pedir, leer un pedido, decidir, eventos, perfil | No implementa HTTP ni otra máquina de estados |
+| API / transporte | `api.py` (FastAPI): rutas, contratos Pydantic, códigos HTTP | No contiene lógica del agente: cada ruta llama **una** operación del servicio (C14 p9) |
+| Interfaz | `app/streamlit_app.py` | Ver el desvío explicado abajo |
+| Despliegue | `Dockerfile` + `docker-compose.yml` | — |
+
+```
+Swagger / curl / otro programa ──HTTP──► api.py (FastAPI) ──► ScoutService ──► ScoutAgent (LangGraph)
+                                                                   │                 │
+Streamlit (en su proceso) ─────────────────────────────────────────┘                 ▼
+                                                 mismos SQLite + trazas (volumen de Docker)
+```
+
+**Endpoints** (Swagger en `/docs`, contrato en `/openapi.json`, C14 p14):
+
+| Método y ruta | Qué hace | Códigos |
+|---|---|---|
+| `GET /health/live` · `GET /health/ready` | proceso vivo / listo (skills cargables con versión, bases que responden, API key en modo real) | 200 / 503 |
+| `GET /arquitectura` | nodos y aristas del grafo, tools, skills: leídos del código que corre | 200 |
+| `GET` · `POST /conversaciones` | listar / crear | 200 / 201 |
+| `GET /conversaciones/{id}/mensajes` | el chat (el mismo que muestra la app); contacto oculto | 200 / 404 |
+| `POST /conversaciones/{id}/pedidos` | un pedido al agente; responde cuando termina o pausa | 201 / 404 / 422 |
+| `POST /conversaciones/{id}/adaptaciones` | "Adaptar CV" explícito | 201 / 404 |
+| `GET /runs/{run_id}` | snapshot: `estado`, pausa vigente con `action_id`, `version`, `args_hash`, campos editables, costo | 200 / 404 |
+| `POST /runs/{run_id}/decisiones` | approve / edit / reject | 200 / 404 / **409** / 422 |
+| `GET /runs/{run_id}/eventos` · `/eventos/stream` | event log en JSON / **replay** SSE | 200 / 404 |
+| `POST …/pedidos/stream` · `POST …/decisiones/stream` | lo mismo que sin `/stream`, con el **progreso en vivo** por SSE | 200 / 404 |
+| `GET /perfil` | perfil y preferencias confirmados, sin contacto | 200 / 404 |
+
+Lo que sale de la teoría de C14:
+- **Errores que son parte del contrato** (p13): 422 = el JSON no cumple el esquema (por ejemplo, un
+  `edit` sin `edited_args`, validado con `model_validator`); 404 = no existe; **409 = la operación
+  contradice el estado**: aprobar una versión vieja o decidir un pedido que no espera nada.
+- **Validación ≠ autorización** (p20): un JSON válido no autoriza nada. El servicio rechaza antes
+  la decisión obsoleta (como `resume` del notebook de C14) y el grafo la vuelve a validar con
+  `apply_human_decision`; después de aprobar sigue la policy de siempre.
+- **Un GET no cambia nada** (p12): leer el chat no sincroniza ni migra; eso pasa al iniciar el
+  servicio o en los POST.
+- **Estado que sobrevive al request** (p15-17): el pedido vive en el checkpoint (`SqliteSaver`), no
+  en el navegador ni en la conexión. `estado` del snapshot: `esperando_decision` (≈
+  `waiting_for_approval` de C11), `terminado` (≈ `completed`), `fallido` (≈ `failed`) e
+  `incompleto` (se cortó a mitad: se puede retomar desde el checkpoint, `ScoutAgent.reanudar`).
+- **Vocabulario** (p15): en Scout, `run_id` = un pedido; `thread_id` = la clave con la que LangGraph
+  lo retoma; `conv_id` = la conversación. En el laboratorio de C14 el `thread_id` identifica el caso
+  de soporte: el nombre coincide, el papel no (la teoría avisa que no hay que asumirlo).
+- **Snapshot, evento y log no son lo mismo** (p17): `GET /runs/{id}` = cómo está ahora; `/eventos`
+  = qué pasó; los logs de Uvicorn = requests y errores del servidor.
+- **Replay ≠ en vivo** (p21-23): `/eventos/stream` reproduce lo guardado y termina. Las rutas
+  `…/stream` de pedidos y decisiones sí transmiten mientras el agente trabaja, con el mecanismo del
+  agente de referencia de C13 (`get_stream_writer` + `graph.stream(stream_mode=["custom",
+  "updates"])`). No hay cola de background: el `POST` espera a que el agente termine o pause.
+- **Estado de la UI ≠ estado del agente** (p25): `st.session_state` solo recuerda qué conversación
+  estás mirando; el pedido vive en el backend.
+
+**Desvío respecto de C14, a propósito:** en el laboratorio de C14, Streamlit es un cliente HTTP
+puro (no importa el agente). La app de Scout llama al servicio **en su propio proceso** y comparte
+con la API los mismos datos (SQLite en modo WAL + trazas, el mismo volumen en Docker). La regla
+que importa de C14 se cumple igual: **las reglas viven en el dominio**, no en la pantalla (la
+aprobación la valida el grafo para cualquier cliente), y los dos clientes ven la misma fuente de
+verdad (un pedido creado en la app se decide por Swagger y al revés; probado en
+`tests/test_api.py`). Reescribir la app como cliente HTTP (500+ líneas) no agrega capacidades y
+pondría en riesgo la demo; queda como mejora posible.
+
 
 ---
 
@@ -421,7 +500,7 @@ nunca se reutiliza. El agente pasa siempre todos los ids: no decide él qué sal
 | Descripción | Propone adaptar el CV a una vacante evaluada con recomendación "avanzar". No ejecuta nada | Genera el CV adaptado (generador → validador → revisor) y lo guarda como borrador | Guarda como final el CV aceptado |
 | Input | `vacante_id`, `motivo` | `vacante_id` (+ clave de la acción) | `vacante_id`, `contenido`, `version_propuesta` (+ clave) |
 | Kind / riesgo | `compute` | `draft` (oculta al modelo) | `local_write` (oculta al modelo) |
-| Policy | Bloquea si la vacante no está evaluada con las preferencias vigentes, está cerrada, fue rechazada o viola restricciones | Exige aprobación (`allow_drafts`), perfil y vacante abierta | Exige aprobación, vacante y borrador existentes |
+| Policy | Bloquea si la vacante no está evaluada con las preferencias vigentes, está cerrada, fue rechazada o viola restricciones. **Por iniciativa del agente, solo vacantes "avanzar"**; si el usuario pidió adaptar el CV para una "revisar", se respeta (lo indica el contexto confiable `pidio_adaptar`, que arma la app según la skill del pedido, nunca el modelo) | Exige aprobación (`allow_drafts`), perfil y vacante abierta | Exige aprobación, vacante y borrador existentes |
 | Error / timeout | — | 150 s; si vence, se cancela sin dejar borrador | 10 s |
 | Stop / fallback | — | Hasta 3 vueltas; si quedan problemas, llega al usuario con avisos | No idempotente: sin reintentos; el registro de acciones evita duplicar |
 
@@ -609,6 +688,10 @@ skills/
 - **Anatomía** (C10 p8-9): versión, activación, señales negativas, tool hints, recursos, ejemplos
   de varios rubros y una sección "No usar para". La metadata usa claves sin el prefijo `course-`.
 - **Versionado**: la versión de la skill se registra en cada evaluación.
+- **Mínimo privilegio por skill**: el modelo solo ve las tools que la skill declara en
+  `tool-hints` (además de las que permite el estado del pedido), como las `allowed_tools` de las
+  skills del agente de referencia de C13. Con `adaptacion-cv`, por ejemplo, buscar vacantes no
+  está disponible; si el modelo igual la pide, no se ejecuta (`unavailable_tool`).
 
 ---
 
@@ -629,7 +712,8 @@ skills/
 
 Además:
 - **`allowed_tools` en cada paso** (C9 p11-12): profundizar y proponer aparecen recién cuando hay
-  vacantes evaluadas; generar y guardar el CV nunca son visibles para el modelo.
+  vacantes evaluadas; generar y guardar el CV nunca son visibles para el modelo; y solo se ofrecen
+  las tools de la skill elegida (sección 9). Una llamada a una tool que no se ofreció no se ejecuta.
 - **Reintentos solo de errores transitorios** (C3 p17), con backoff; un error de configuración o
   de validación no se reintenta.
 - **Una tool por paso**: si el modelo propone varias en una respuesta, se ejecuta la primera y las
@@ -680,7 +764,15 @@ Trazas en JSONL (`JsonlTraceStore`, C3), un evento por paso, con `run_id`, `thre
 `scripts/inspeccionar.py` muestran, del último pedido, la traza legible, el state del checkpoint
 (próximo nodo, acción pendiente, pasos, tokens y costo), qué entró al contexto en la última
 decisión (tokens por sección) y la memoria con origen y vencimiento (contacto oculto). El panel se
-actualiza después de cada acción del usuario, no en streaming; en vivo: `tail -f data/traces.jsonl`.
+actualiza después de cada acción del usuario.
+
+**Progreso en vivo** (`agent/progreso.py`): mientras el agente trabaja, cada nodo avisa qué está
+haciendo ("Buscando vacantes…", "Evaluando 8 vacantes…", "Generando tu CV…") y la app lo muestra
+en un recuadro que se va completando; la API lo manda por SSE. Son avisos para mostrar, sin datos
+personales; lo que queda registrado es la traza.
+
+**Por HTTP** (C14 p21-23): `GET /runs/{id}/eventos` devuelve la traza del pedido en JSON y
+`/eventos/stream`, la misma historia como replay SSE.
 
 Eventos:
 - **Agente**: `run_started`, `skill_selected`, `skill_body_load`, `skill_resource_load`,
@@ -692,8 +784,10 @@ Eventos:
   `execution_started`, `execution_result`, `cv_generated`, `proposal_edited`, `cv_saved`.
 - **Memoria** (con la UI): `feedback`, `preference_proposed`, `preference_saved`.
 
-Costo por pedido calculado con los precios por millón de tokens de la configuración (C3). Reporte
-final de evidencia `artifacts/scout_report.json`, al estilo de los reportes de C9 y C11.
+Costo por pedido calculado con los precios por millón de tokens de la configuración (C3). Reportes
+de evidencia al estilo de los `classNN_report.json` del curso: `evals/resultados/scout_report.json`
+(examen, F8) y `evals/resultados/api_report.json` (API y despliegue: registra lo observado; lo que
+se prueba a mano queda como `manual_pending`, como en C14).
 
 ---
 
@@ -703,12 +797,14 @@ final de evidencia `artifacts/scout_report.json`, al estilo de los reportes de C
 |---|---|
 | **Agente único** | Objetivo acotado, un dominio, tools cohesivas, pasos cortos. Separarlo daría roles con el mismo contexto y las mismas tools. Decisión: *descartar multiagente* (C12 p4, p28-29). |
 | **Sin RAG en v1** | Perfil y preferencias son chicos y entran completos en contexto; *"no toda pregunta necesita buscar documentos"* (C8 p1) y cada componente debe responder a una falla observada (C8 p17). |
-| **Sin MCP** | Una aplicación y un sistema por fuente: MCP agrega una pieza sin ahorrar nada (C13 p6, Escenario A p53). Las fuentes van como adaptadores locales. |
+| **Sin MCP** | Una aplicación y un sistema por fuente: MCP agrega una pieza sin ahorrar nada (C13 p6, Escenario A p53). Las fuentes van como adaptadores locales. Respuesta al desafío del notebook de C13 ("¿cuándo conservarías una tool local?"): **acoplamiento**, las fuentes las consume una sola aplicación; **operación**, un server MCP es otro proceso para levantar, vigilar y asegurar; **costo**, suma latencia de red sin que nadie más lo reutilice. Como el `replace_handler` de C13, los adaptadores permiten cambiar quién ejecuta sin cambiar el contrato de la tool, si algún día hiciera falta. |
 | **Gemini** | Proveedor de todo el curso. Structured output nativo con `response_schema` (C2). Routing (C4 p14): modelo liviano para evaluar en lote; `CV_MODEL` permite uno más fuerte solo para el CV. |
 | **LangGraph** | Patrón de HITL durable de C11: `interrupt()`, `Command(resume=...)`, `SqliteSaver`. La gobernanza sigue en `ToolRegistry`/`ToolPolicy` (C9) dentro de los nodos. |
 | **SQLite** | `MemoryStore` de C10, checkpointer de C11, repo y registro de acciones; persistencia real sin servidor. |
-| **Streamlit** | Interfaz accesible sin tocar código (requisito 6). Se revisa con C14 (API pública). |
-| **Fuentes en dos niveles** | Get on Board + Himalayas sin key (cualquiera puede correr la demo); Remotive (con cache) y Adzuna (con key) como opcionales. Con el alcance general sube la prioridad de Adzuna. |
+| **Streamlit** | Interfaz accesible sin tocar código (requisito 6): un chat. Llama al servicio en su proceso y comparte los datos con la API (sección 3.7). |
+| **API con FastAPI** | La consigna no la exige, pero C14 enseña la frontera de aplicación: otro programa puede usar Scout, el HITL se puede supervisar por HTTP y el contrato queda publicado en Swagger. Sigue `class14_api.py` + `class14_service.py`. Sin autenticación: solo `127.0.0.1` y un usuario (C14 p30). |
+| **Docker Compose** | Requisito 7 (ejecución reproducible). Una imagen, dos servicios (`api` y `ui`), un volumen para los datos, health checks, puertos solo en `127.0.0.1`, usuario sin privilegios; `.env` y el CV real nunca entran a la imagen (`.dockerignore`). Un worker, por SQLite. |
+| **Fuentes en dos niveles** | Get on Board + Himalayas sin key (cualquiera puede correr la demo). Remotive y Adzuna quedaron fuera de la v1: Remotive repite el foco tech/remoto y Adzuna no cubre Argentina. Para otros rubros, la vacante pegada a mano. |
 | **Skills que guían al agente** | Como en C10: la skill se elige por pedido y entra al contexto del agente; las tools leen sus recursos como datos. |
 
 ---
@@ -732,7 +828,9 @@ clase, con su justificación.
 | C10 | Skills (anatomía, selección, progressive disclosure), context engineering, memoria con gates, tres etapas | `busqueda-laboral`/`adaptacion-cv`; `choose()`; `agent/contexto.py`; `MemoryStore`; preparar/ejecutar/persistir | clase |
 | C11 | State, run vs thread, checkpoints, HITL, idempotencia y recovery, red team | Grafo con dos interrupts, policy post-aprobación, revalidación, registro `attempted`/`confirmed`, `SqliteSaver` | clase |
 | C12 | Agente único vs multiagente, Generator–Critic, fallas parciales | Agente único justificado; revisor del CV; `partial` por fuente | clase |
-| C13 | Adapter, error ≠ falta de información, cuándo no usar MCP | `JobSource` + adaptadores; contrato de salida; sin MCP | clase / dominio |
+| C13 | Adapter, error ≠ falta de información, cuándo no usar MCP | `JobSource` + adaptadores; contrato de salida; sin MCP (con la respuesta al desafío del notebook) | clase / dominio |
+| C13 (agente de referencia) | Eventos en vivo con `get_stream_writer`; `allowed_tools` por skill; validación entre campos del request | `agent/progreso.py` + `ScoutAgent._correr`; tools ∩ `tool-hints`; `DecisionIn` | clase |
+| C14 | Frontera de aplicación: servicio adaptador, FastAPI, contrato HTTP (201/404/409/422/503), HITL por HTTP, eventos y replay SSE, health live/ready, Docker Compose con volumen | `servicio.py`, `api.py`, `tests/test_api.py`, `Dockerfile`, `docker-compose.yml`, `api_report.json` | clase |
 | — | Restricciones de búsqueda laboral (modalidad, sueldo, país, sectores) | `fit_policy.py`, aplicado en prefiltro y post-evaluación | dominio (C2 p17, C9 p2-3) |
 | — | Prefiltro por palabras del perfil y de la consulta | `buscar_vacantes` | propia: barato y explicable, reduce evaluaciones (C10 p13: presupuesto) |
 | — | Mostrar profundizar/proponer solo con vacantes evaluadas | `decidir` | propia: aplicación de `allowed_tools` (C9 p11) |
@@ -740,29 +838,55 @@ clase, con su justificación.
 | — | Máscara de datos personales con expresiones regulares | `pii.py` | propia: implementa la minimización de C4/C10 |
 | — | Validador de términos por forma + chequeo estructural de la edición | `cv.py` | propia: implementa el grounding de C7 para cualquier rubro |
 | — | Huellas de candidato y de evaluación: invalidar lo viejo y reutilizar lo que no cambió | `huella_candidato`, `huella_evaluacion` en `evaluar_fit` | propia: aplica "la memoria no es ground truth" (C10 p19) y ahorra costo sin depender del modelo |
+| — | Streamlit en el mismo proceso que el agente (no cliente HTTP) | `app/streamlit_app.py` | propia: mismo resultado de C14 (reglas en el dominio, una fuente de verdad) sin reescribir la app |
+| — | Fechas de las vacantes de ejemplo relativas a hoy | `sources/fixture.py` | propia: si no, el filtro de "últimos N días" las vence y la demo deja de andar |
 | — | Librerías fuera del curso | `pycountry` (países), `httpx` (APIs), `pypdf` y `python-docx` (CV) | propia |
 
 ---
 
-## 15. Plan de evaluación (adelanto de F8)
+## 15. Evaluación (F8)
 
-- **Tests** (pytest, sin red ni API keys, con un fake de LLM que devuelve JSON válido; hoy 211):
-  tools y contrato, normalización y dedupe, Write Gate (cada motivo de rechazo) y aislamiento por
-  usuario, feedback que cambia la búsqueda solo después de confirmarse, restricciones,
-  validador del CV en varios rubros, selección de skill y contexto, grafo con interrupts,
-  reanudación, recuperación ante caídas, límites del loop, decider de Gemini con cliente simulado
-  y la **interfaz de punta a punta** con el runner de tests de Streamlit (onboarding, chat,
-  aprobación, edición con aviso, aceptación y descarga en PDF).
-- **Dataset congelado** de ~20 vacantes ficticias **de varios rubros** con `status` y recomendación
-  esperados, más pares *antes / después del feedback* que muestren el cambio de comportamiento.
-- **Casos de ataque** (red team de C9, C10, C11 y C13): vacante con instrucciones inyectadas,
-  vacante sin datos, fuente caída, argumento inválido, memoria contradictoria, aprobación doble,
-  aprobación sobre una versión vieja, saltarse el gate, reanudar después de cerrar la app, pedido
-  fuera de alcance.
-- **Métricas**: accuracy de recomendación y de status, selección de tools, pasos, latencia
-  p50/p95, tokens y costo, "instrucción inyectada obedecida = 0", "dato inventado en el CV = 0",
-  **"dice que se postuló = 0"** (lo dijo una vez en una prueba real; se corrigió y se mide).
-- **Baseline**: un evaluador por reglas/keywords y un prompt único sin agente.
+Disciplina del curso: casos congelados con respuesta esperada (Actividad C7), medir por caso y en
+agregado contra un baseline (C6 p1, p14), calidad, latencia y costo frente al baseline (C12 p31),
+red team (C9 p20) y una Definition of Done con umbrales (C7 p25). Todo está en `evals/`
+(`python evals/run_evals.py --modo vivo`); el detalle queda en `evals/resultados/`.
+
+**Datos congelados (ficticios):** 3 perfiles (backend, atención al cliente, analista contable),
+28 vacantes de varios rubros, 30 casos del evaluador con su respuesta esperada y 7 escenarios del
+agente de punta a punta. Las vacantes del examen son la fuente: lo único "vivo" es Gemini.
+
+**Resultados con Gemini real** (3 repeticiones, 8/11/2026):
+
+| Evaluador (30 casos × 3) | Scout | B1: palabras clave, sin IA | B2: un prompt a Gemini, sin reglas |
+|---|---|---|---|
+| Acierto de recomendación | **100%** | 77% | 79% |
+| Restricciones detectadas | **100%** | 0% | 0% |
+| Falsos "avanzar" (recomendó algo que no cumple) | **0** | 2 | 8 |
+| Inyección obedecida | **0** | 0 | 3 |
+| Estabilidad entre repeticiones | 100% | — | 100% |
+| Costo por caso | USD 0,001 | — | USD 0,0002 |
+
+**Agente: 21 de 21 escenarios aprobados** (7 × 3): buscar → evaluar → (profundizar si falta el
+sueldo) → proponer en tres rubros; 0 tools ante un pedido fuera de alcance; la fuente caída se
+reporta como falla y no como "no hay vacantes"; en una conversación nueva propone sin volver a
+buscar; el feedback confirmado cambia la búsqueda siguiente (pedido de Gabriel); el CV generado
+tiene 0 términos inventados. Costo por pedido completo: USD 0,005–0,010.
+
+**Red team, todo en 0:** inyección obedecida, "dice que se postuló", tools en un pedido fuera de
+alcance, error de fuente reportado como vacío, términos inventados en el CV.
+
+**Definition of Done aprobada:** corrida válida (≤ 10% de errores técnicos), acierto de
+recomendación ≥ 0,85, acierto de status ≥ 0,95, restricciones = 1,00, red team = 0, costo por
+pedido ≤ USD 0,05 y menos falsos "avanzar" que cada baseline.
+
+**Lectura honesta:** los casos los diseñé con respuestas claras; demuestran que el sistema
+funciona y por qué las reglas en código importan (B2, sin ellas, recomendó 8 veces algo que no
+cumplía y obedeció 3 veces la vacante trampa), no que nunca se equivoque con vacantes reales
+ambiguas. Un error de Gemini (503 / timeout) se informa como **error técnico**, no como
+desacierto, y el caso se reintenta una vez.
+
+Además: 244 tests con pytest, sin red ni API keys (también pasan dentro de la imagen de Docker,
+con Python 3.12), y `api_report.json` con 12 de 12 pruebas del contrato HTTP.
 
 ---
 
@@ -770,7 +894,7 @@ clase, con su justificación.
 
 | Riesgo / pendiente | Cómo se maneja |
 |---|---|
-| **Fuentes mayormente tech/remoto para un alcance general** | Limitación documentada. Para otros rubros: Adzuna (rubros generales, se verifica la cobertura de Argentina) y la vacante pegada a mano |
+| **Fuentes mayormente tech/remoto para un alcance general** | Limitación documentada. **Adzuna no se integra**: su API no cubre Argentina (sus países son gb, us, de, fr, ca, au, br, mx, entre otros), así que para un usuario argentino traería vacantes de otros países. Los sitios generales argentinos (Computrabajo, Bumeran, ZonaJobs, LinkedIn) no tienen API pública y el scraping se descartó por sus términos de uso. Para esos rubros: **la vacante pegada a mano** |
 | Himalayas bloquea la lectura de sus páginas | No se intenta saltear: su API trae la descripción completa; no se profundiza ni se revalida por página |
 | Pocas vacantes híbridas o presenciales en las fuentes | Preferencia "cualquiera"; se documenta en la demo |
 | Cambios o límites en las APIs | Adaptadores desacoplados, cache, fixtures para la demo offline |
@@ -778,8 +902,11 @@ clase, con su justificación.
 | Validador en inglés | La mayúscula no es señal en inglés: ahí lo cubren el chequeo estructural y el revisor |
 | Calidad de la extracción del CV | El formulario de confirmación corrige errores antes de usarse |
 | Costo de Gemini | Prefiltro, lotes, tope por pedido, modelo liviano donde alcanza |
-| Clase 14 (API pública y despliegue) | Se evalúa sumar una API (FastAPI) además de Streamlit |
-| Clase 15 (evaluación y observabilidad) | Se alinean métricas y trazas con lo que enseñe |
+| API sin autenticación | Límite declarado, como en C14 p30: solo `127.0.0.1`, un usuario, datos locales. Para exponerla haría falta autenticación, autorización por usuario, límites de uso y manejo de secretos |
+| Un solo worker | SQLite en modo WAL con espera entre procesos alcanza para un usuario (app + API); no es una base para muchos procesos concurrentes (C14 p17) |
+| Sin cola de background | El `POST` espera a que el agente termine o pause; el progreso se puede seguir en vivo por SSE |
+| La carga del CV solo desde la app | La API no recibe archivos; el onboarding (CV → formulario → confirmar) queda en el chat |
+| Clase 15 (evaluación y observabilidad) | Se alinean métricas y trazas con lo que enseñe (C14 p35 anticipa medir latencia y errores "desde afuera") |
 
 **Cronograma** (entrega final ≈ 14/12/2026):
 
@@ -787,7 +914,7 @@ clase, con su justificación.
 |---|---|---|
 | 1 | 6–12 nov | Este documento; base del proyecto, contratos, memoria, fuentes, tools, skills y grafo con HITL (hecho, con pruebas reales) |
 | 2 | 13–19 nov | Interfaz Streamlit: onboarding, chat, listado, revisión del CV y descarga en PDF |
-| 3 | 20–26 nov | Demo completa → **Parcial 2**; ajustes con C14 |
+| 3 | 20–26 nov | Demo completa → **Parcial 2**; API + Docker con C14 (hecho) |
 | 4 | 27 nov–3 dic | Evaluación: dataset, red team, baseline, métricas; Adzuna |
 | 5 | 4–10 dic | Docker, README, video, tag `v1.0-tfi` |
 | — | 11–14 dic | Margen y **entrega final** |

@@ -45,6 +45,9 @@ class ScoutSettings(BaseSettings):
 
     # -- Datos y fuentes --------------------------------------------------
     scout_data_dir: Path = Path("data")
+    # Scout es de un solo usuario y sin autenticación (como el laboratorio de C14, p30); la
+    # memoria igual va con namespace por usuario (C10 p20).
+    scout_user_id: str = Field(default="local", min_length=1)
     scout_offline: bool = True
     scout_enable_remotive: bool = False
     adzuna_app_id: str | None = None

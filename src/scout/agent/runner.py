@@ -5,6 +5,11 @@
 - `adaptar_cv(vacante_id)`: pedido explícito del usuario (no se repregunta la intención).
 - `pendientes()`: pedidos esperando una decisión (se recuperan aunque se haya cerrado la app).
 
+Progreso en vivo: `pedir`, `adaptar_cv` y `responder` aceptan `al_progresar`. Si se pasa, el
+grafo corre con `graph.stream(stream_mode=["custom", "updates"])` (como `main.py` del agente de
+referencia de C13) y cada evento llega a esa función mientras el agente trabaja; la respuesta
+final es la misma que con `invoke`.
+
 Cada pedido tiene su propio thread: así varias propuestas pueden quedar pendientes a la vez
 y decidirse en cualquier orden, sin que un pedido nuevo pise a uno en pausa.
 """
@@ -14,6 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 import sqlite3
+from typing import Any, Callable
 import uuid
 
 from langgraph.checkpoint.sqlite import SqliteSaver
@@ -132,7 +138,9 @@ class ScoutAgent:
 
         self._conn = None
         if checkpointer is None:
-            self._conn = sqlite3.connect(settings.checkpoint_db_path, check_same_thread=False)
+            # WAL + timeout: la API y la app de Streamlit pueden abrir el mismo checkpointer (C14).
+            self._conn = sqlite3.connect(settings.checkpoint_db_path, check_same_thread=False, timeout=10)
+            self._conn.execute("PRAGMA journal_mode=WAL")
             checkpointer = SqliteSaver(self._conn)
         self.graph = build_graph(
             AgentDeps(
@@ -177,6 +185,29 @@ class ScoutAgent:
             if isinstance(source, HimalayasSource):
                 source.pais = prefs.pais_residencia if prefs else None
 
+    def _correr(self, entrada: Any, config: dict, al_progresar: Callable[[dict], None] | None) -> dict:
+        """Corre el grafo. Con `al_progresar`, en modo stream: avisa cada paso mientras trabaja.
+
+        Recibe dos tipos de evento: `{"tipo": "progreso", ...}` (lo que emiten los nodos con
+        `progreso.emitir`) y `{"tipo": "nodo", "nodo": ...}` (qué nodo terminó, `updates`).
+        """
+        if al_progresar is None:
+            return self.graph.invoke(entrada, config)
+        for modo, dato in self.graph.stream(entrada, config, stream_mode=["custom", "updates"]):
+            if modo == "custom":
+                al_progresar({"tipo": "progreso", **dato})
+            elif modo == "updates":
+                for nodo in dato:
+                    if nodo != "__interrupt__":
+                        al_progresar({"tipo": "nodo", "nodo": nodo})
+        # La salida equivalente a `invoke`: el state final y, si quedó en pausa, la interrupción.
+        snapshot = self.graph.get_state(config)
+        salida = dict(snapshot.values)
+        interrupciones = [i for task in snapshot.tasks for i in task.interrupts]
+        if interrupciones:
+            salida["__interrupt__"] = interrupciones
+        return salida
+
     def _respuesta(self, run_id: str, output: dict) -> RespuestaAgente:
         interrupciones = output.get("__interrupt__")
         if interrupciones:
@@ -194,7 +225,8 @@ class ScoutAgent:
         return self.repo.historial(self.user_id, conv_id=conversacion_id, limite=limite)
 
     def pedir(
-        self, objetivo: str, *, historial: list[dict] | None = None, conversacion_id: str | None = None
+        self, objetivo: str, *, historial: list[dict] | None = None, conversacion_id: str | None = None,
+        al_progresar: Callable[[dict], None] | None = None,
     ) -> RespuestaAgente:
         """Arranca un pedido nuevo del usuario.
 
@@ -205,6 +237,7 @@ class ScoutAgent:
                 resumen de lo viejo + ventana reciente intacta.
             conversacion_id: Conversación (sesión) del pedido. El agente ve solo el chat de esa
                 conversación; perfil, preferencias y vacantes evaluadas son del usuario.
+            al_progresar: Si se pasa, recibe el progreso en vivo (ver `_correr`).
         """
         self._actualizar_pais()
         if historial is None:
@@ -217,27 +250,29 @@ class ScoutAgent:
             "resumen": compacto["summary"],
             "reciente": "\n".join(f"- {m.get('role')}: {m.get('content')}" for m in compacto["recent"]),
         }
-        output = self.graph.invoke(
+        output = self._correr(
             {"run_id": run_id, "thread_id": thread_id, "conversacion_id": conversacion_id, "objetivo": objetivo,
              "conversacion": conversacion, "pedido_explicito": None},
-            self._config(run_id),
+            self._config(run_id), al_progresar,
         )
         return self._respuesta(run_id, output)
 
-    def adaptar_cv(self, vacante_id: str, *, conversacion_id: str | None = None) -> RespuestaAgente:
+    def adaptar_cv(self, vacante_id: str, *, conversacion_id: str | None = None,
+                   al_progresar: Callable[[dict], None] | None = None) -> RespuestaAgente:
         """Pedido explícito del usuario (botón "Adaptar CV"): no se repregunta la intención."""
         objetivo = f"Adaptar el CV para la vacante {vacante_id}"
         run_id, thread_id = self._nuevo_run(objetivo, conversacion_id)
-        output = self.graph.invoke(
+        output = self._correr(
             {"run_id": run_id, "thread_id": thread_id, "conversacion_id": conversacion_id, "objetivo": objetivo,
              "pedido_explicito": vacante_id},
-            self._config(run_id),
+            self._config(run_id), al_progresar,
         )
         return self._respuesta(run_id, output)
 
-    def responder(self, run_id: str, decision: dict) -> RespuestaAgente:
+    def responder(self, run_id: str, decision: dict, *,
+                  al_progresar: Callable[[dict], None] | None = None) -> RespuestaAgente:
         """Reanuda un pedido pausado con la decisión del usuario (aprobar, editar o rechazar)."""
-        output = self.graph.invoke(Command(resume=decision), self._config(run_id))
+        output = self._correr(Command(resume=decision), self._config(run_id), al_progresar)
         return self._respuesta(run_id, output)
 
     def reanudar(self, run_id: str) -> RespuestaAgente:

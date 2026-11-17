@@ -1,0 +1,20 @@
+# Nada de secretos ni datos personales en la imagen.
+.env
+.env.*
+!.env.example
+data/*.sqlite
+data/*.sqlite-*
+data/*.jsonl
+data/cvs/
+artifacts/
+docs/*.pdf
+
+# No hacen falta para correr la app.
+.git/
+env/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+evals/resultados/
+.DS_Store

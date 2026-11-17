@@ -20,6 +20,11 @@ Decisiones de diseño (C11 p9-15):
   generador (no se pisa lo que escribió).
 - Cada efecto pasa por el registro de acciones (idempotencia): un doble click no repite.
 - Límites explícitos de pasos, tool calls y tiempo (C9 p15).
+- Mínimo privilegio por skill: el modelo solo ve las tools que la skill declara en
+  `tool-hints` (como `allowed_tools` de las skills del agente de referencia de C13), además
+  de las que permite el estado del pedido. Una llamada a otra tool no se ejecuta.
+- Progreso en vivo (`progreso.emitir`): cada nodo avisa qué está haciendo; quien corre el
+  grafo en modo stream lo ve al instante (como `agente_c13/app/events.py`).
 """
 
 from __future__ import annotations
@@ -48,6 +53,7 @@ from ..vacancy_repo import VacancyRepo
 from ..observability import costo_usd
 from .contexto import armar_contexto_agente, resumen_para_traza
 from .deciders import Decider, VistaDecider
+from .progreso import emitir, mensaje_de_tool
 
 # Tools que solo tienen sentido si hay vacantes evaluadas, en este pedido o en uno anterior
 # (allowed_tools por paso, C9 p11).
@@ -83,6 +89,8 @@ class ScoutState(TypedDict, total=False):
     secciones: dict
     datos: dict
     hay_evaluadas: bool
+    # Tools que el modelo vio en la última decisión (estado ∩ skill): lo demás no se ejecuta.
+    tools_visibles: list[str] | None
     observaciones: list[dict]
     step: int
     tool_calls: int
@@ -130,6 +138,20 @@ class AgentDeps:
     timeout_s: float = 120.0
 
 
+def _resumen_de_resultado(tool: str, ok: bool, metadata: dict) -> str:
+    """Una línea para el progreso en vivo (sin datos personales)."""
+    if not ok:
+        return f"No se pudo ({metadata.get('error_code') or 'error'})"
+    if tool == "buscar_vacantes":
+        return (f"{len(metadata.get('vacante_ids') or [])} para evaluar, "
+                f"{len(metadata.get('descartadas') or [])} descartadas por tus condiciones")
+    if tool == "evaluar_fit":
+        resultados = metadata.get("resultados") or []
+        recomendadas = sum(1 for r in resultados if r.get("recomendacion") == "avanzar")
+        return f"{len(resultados)} evaluadas, {recomendadas} recomendadas"
+    return "Listo"
+
+
 def build_graph(deps: AgentDeps, checkpointer):
     """Construye y compila el grafo con el checkpointer elegido (SqliteSaver en producción)."""
 
@@ -140,7 +162,10 @@ def build_graph(deps: AgentDeps, checkpointer):
                            payload={**payload, "thread_id": state.get("thread_id")})
 
     def contexto_de_ejecucion(state: ScoutState, *, allow_drafts: bool = False) -> ExecutionContext:
-        return ExecutionContext(user_id=deps.user_id, run_id=state["run_id"], allow_drafts=allow_drafts)
+        # Contexto confiable (C9): lo arma la app. `pidio_adaptar` sale de la skill elegida para el
+        # pedido del usuario, no de lo que diga el modelo.
+        return ExecutionContext(user_id=deps.user_id, run_id=state["run_id"], allow_drafts=allow_drafts,
+                                pidio_adaptar=(state.get("datos") or {}).get("skill") == SKILL_PEDIDO_EXPLICITO)
 
     def trazar_eventos_skill(state: ScoutState) -> None:
         """Pasa a la traza del run lo que el SkillLoader leyó (qué skill, qué recurso, qué versión)."""
@@ -291,6 +316,7 @@ def build_graph(deps: AgentDeps, checkpointer):
         prefs = deps.memory.cargar_preferencias()
         eleccion = elegir_skill(state)
         skill = deps.skills.load(eleccion["selected"])
+        emitir("preparar", "Leí tu perfil y tus preferencias", skill=skill["name"])
         trace(state, "skill_selected", skill=skill["name"], version=skill["version"],
               reason=eleccion["reason"], candidates=eleccion["candidates"])
         trazar_eventos_skill(state)
@@ -311,7 +337,7 @@ def build_graph(deps: AgentDeps, checkpointer):
             "conversacion_reciente": conversacion.get("reciente", ""),
         }
         roles = (prefs.roles_buscados if prefs else []) or [e.rol for e in perfil.experiencias]
-        datos = {"consulta": roles[0] if roles else None, "skill": skill["name"]}
+        datos = {"consulta": roles[0] if roles else None, "skill": skill["name"], "tools_skill": skill["tool_hints"]}
         return {**base, "secciones": secciones, "datos": datos, "hay_evaluadas": hay_evaluadas}
 
     def ruta_preparar(state: ScoutState) -> str:
@@ -342,6 +368,10 @@ def build_graph(deps: AgentDeps, checkpointer):
             declarations = [d for d in declarations if d["name"] not in _TOOLS_POST_EVALUACION]
         if analisis_agotados(state):
             declarations = [d for d in declarations if d["name"] != "analizar_vacante_profundo"]
+        tools_skill = (state.get("datos") or {}).get("tools_skill")
+        if tools_skill:
+            declarations = [d for d in declarations if d["name"] in tools_skill]
+        emitir("decidir", "Pensando el próximo paso", paso=state["step"] + 1)
 
         contexto = armar_contexto_agente(
             secciones=state["secciones"], objetivo=state["objetivo"], observaciones=state["observaciones"],
@@ -370,6 +400,7 @@ def build_graph(deps: AgentDeps, checkpointer):
               llamadas_ignoradas=resultado.llamadas_ignoradas)
         return {
             "decision": decision.model_dump(),
+            "tools_visibles": [d["name"] for d in declarations],
             # Los campos de ruteo de una pausa anterior no se arrastran a la próxima ruta.
             "resultado_hitl": None,
             "hitl_error": None,
@@ -405,12 +436,28 @@ def build_graph(deps: AgentDeps, checkpointer):
                               {"status": "failed", "error_code": "repeated_call"})
             return {"observaciones": state["observaciones"] + [obs], "pending_action": None,
                     "repeticiones": state.get("repeticiones", 0) + 1}
+        visibles = state.get("tools_visibles")
+        if visibles is not None and decision["tool_name"] not in visibles:
+            # El modelo pidió una tool que no se le ofreció (fuera de la skill o del paso): no se ejecuta.
+            metadata = {"status": "failed", "error_code": "unavailable_tool", "authorized": False,
+                        "authorization_reason": "tool no disponible para esta skill o en este paso"}
+            obs = observacion(decision["tool_name"], False,
+                              f"La tool {decision['tool_name']} no está disponible en este paso. "
+                              f"Usá alguna de estas: {', '.join(visibles) or 'ninguna'}, o respondé al usuario.",
+                              metadata)
+            trace(state, "observation", tool=decision["tool_name"], ok=False,
+                  arguments=sanitize_for_trace(decision["arguments"]), metadata=metadata)
+            return {"observaciones": state["observaciones"] + [obs], "pending_action": None,
+                    "firmas": firmas + [firma]}
+        emitir("tool", mensaje_de_tool(decision["tool_name"], decision["arguments"]), tool=decision["tool_name"])
         result = deps.registry.run(
             ToolCall(tool_name=decision["tool_name"], arguments=decision["arguments"]),
             context=contexto_de_ejecucion(state),
             policy=deps.policy,
         )
         trazar_eventos_skill(state)
+        emitir("tool_resultado", _resumen_de_resultado(decision["tool_name"], result.ok, result.metadata),
+               tool=decision["tool_name"], ok=result.ok)
         obs = observacion(decision["tool_name"], result.ok, result.content, result.metadata)
         trace(state, "observation", tool=decision["tool_name"], ok=result.ok,
               arguments=sanitize_for_trace(decision["arguments"]), metadata=sanitize_for_trace(result.metadata))
@@ -504,6 +551,7 @@ def build_graph(deps: AgentDeps, checkpointer):
             obs = observacion("adaptar_cv", False, f"No se pudo adaptar el CV: {denial}", {"vacante_id": accion.args["vacante_id"]})
             return {"observaciones": state["observaciones"] + [obs], "pending_action": None, "resultado_hitl": "denegada"}
         trace(state, "policy_authorized", action_id=accion.action_id, args_hash=accion.args_hash)
+        emitir("revalidar", "Confirmando que la vacante siga publicada")
         cerrada = revalidar_vacante(state, accion.args["vacante_id"])
         if cerrada:
             obs = observacion("adaptar_cv", False, cerrada, {"vacante_id": accion.args["vacante_id"]})
@@ -518,6 +566,7 @@ def build_graph(deps: AgentDeps, checkpointer):
     def generar_cv(state: ScoutState) -> dict:
         accion = ProposedAction(**state["pending_action"])
         vacante_id = accion.args["vacante_id"]
+        emitir("generar_cv", "Generando tu CV adaptado y revisándolo (puede tardar un poco)")
         registrado = ejecutar_efecto(state, accion, "adaptar_cv", {"vacante_id": vacante_id}, "borrador")
         metadata = registrado["metadata"]
         update = {
@@ -605,6 +654,7 @@ def build_graph(deps: AgentDeps, checkpointer):
         accion = ProposedAction(**state["cv_action"])
         vacante_id = accion.args["vacante_id"]
         ya_estaba = deps.repo.accion_ejecutada(accion.idempotency_key) is not None
+        emitir("guardar_cv", "Guardando tu CV adaptado")
         result = ejecutar_efecto(state, accion, "guardar_cv", {
             "vacante_id": vacante_id, "contenido": accion.args["contenido"], "version_propuesta": accion.version,
         }, "final")

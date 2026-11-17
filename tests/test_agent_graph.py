@@ -497,3 +497,28 @@ def test_gemini_saturado_mensaje_claro(tmp_path):
     agente.memory.guardar_preferencias(PREFS)
     respuesta = agente.pedir("hola")
     assert "mucha demanda" in respuesta.respuesta and "no es un problema tuyo" in respuesta.respuesta
+
+
+# Por iniciativa propia (mientras busca), el agente solo propone vacantes recomendadas: si la
+# evaluación quedó en "revisar", la propuesta se bloquea en código aunque el modelo la intente.
+# (Si el usuario la pide, se respeta: `test_segundo_pedido_propone_sin_buscar`.)
+def test_por_su_cuenta_no_propone_una_revisar(tmp_path):
+    def llm_tibio(prompt: str) -> str:
+        if "## Checklist" in prompt or "Perfil del candidato (con ids)" in prompt:
+            return llm_falso(prompt)
+        return json.dumps({"fit": 60, "justificacion": "Encaje parcial.", "confianza": 0.85})
+
+    config = ScoutSettings(scout_data_dir=tmp_path, scout_offline=True)
+    agente = ScoutAgent(config, "user-1", provider=FakeProvider(responses=[llm_tibio]),
+                        decider=ScriptedDecider(guion_completo()), sources=[FixtureSource()],
+                        fetcher=FixtureDetalleFetcher())
+    agente.memory.guardar_perfil(PERFIL)
+    agente.memory.guardar_preferencias(PREFS)
+    respuesta = agente.pedir("buscame vacantes de backend python")
+
+    assert agente.repo.ultima_evaluacion("user-1", "fixture:001").recomendacion == "revisar"
+    assert respuesta.estado == "terminado" and respuesta.pendiente is None
+    propuesta = next(e for e in agente.traces.read_all(run_id=respuesta.run_id)
+                     if e["event"] == "observation" and e["payload"]["tool"] == "proponer_adaptar_cv")
+    assert propuesta["payload"]["ok"] is False
+    assert propuesta["payload"]["metadata"]["authorized"] is False
