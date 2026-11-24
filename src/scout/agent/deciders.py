@@ -74,14 +74,18 @@ def _prompt(vista: VistaDecider) -> str:
 class GeminiDecider:
     """El modelo elige la próxima tool con function calling (C9 p5-8)."""
 
-    def __init__(self, api_key: str | None, model: str, *, max_retries: int = 2, base_delay_s: float = 0.5):
+    def __init__(self, api_key: str | None, model: str, *, max_retries: int = 2, base_delay_s: float = 0.5,
+                 http_timeout_s: float = 90.0):
         if not api_key:
             from ..llm.errors import ProviderConfigurationError
 
             raise ProviderConfigurationError("Falta GEMINI_API_KEY")
         from google import genai
 
-        self.client = genai.Client(api_key=api_key)
+        from ..llm.providers import opciones_http
+
+        # Con tiempo máximo por llamada: sin él, una conexión colgada deja el pedido "trabajando" para siempre.
+        self.client = genai.Client(api_key=api_key, http_options=opciones_http(http_timeout_s))
         self.model = model
         self.max_retries = max_retries
         self.base_delay_s = base_delay_s

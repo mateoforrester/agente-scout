@@ -36,6 +36,11 @@ _TELEFONO = re.compile(r"(?:\+\d[\d\s().-]{7,}\d)|(?<!\d)(?:\(?\d{2,4}\)?[\s.-]?
 _ETIQUETA_TELEFONO = re.compile(r"(?:tel|tel[eé]fono|cel|celular|m[oó]vil|whatsapp|phone)\W{0,3}$", re.IGNORECASE)
 
 
+# Cómo se nombra cada tipo de dato para el usuario (chat y traza).
+NOMBRES = {"email": "email", "telefono": "teléfono", "dni": "DNI", "cuil": "CUIL", "direccion": "dirección",
+           "fecha_nacimiento": "fecha de nacimiento", "linkedin": "LinkedIn"}
+
+
 @dataclass
 class TextoEnmascarado:
     """Texto listo para el modelo + lo que se encontró (para contacto y para la traza)."""

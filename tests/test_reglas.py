@@ -245,3 +245,42 @@ def test_vacante_pegada_queda_evaluada_en_el_chat(tmp_path):
     assert ultimo["tipo"] == "vacantes" and ultimo["datos"]["ids"] == [vacante.id]
     assert agente.repo.ultima_evaluacion("u1", vacante.id) is not None
     assert json.dumps(ultimo, ensure_ascii=False).count(vacante.id) >= 1
+
+
+# "Analizar a fondo" solo se ofrece si hay una vacante con datos faltantes cuya página se puede
+# leer: las de Himalayas no (su página bloquea la lectura), así el agente no pierde un paso.
+class _FuenteSinSueldo(FixtureSource):
+    def __init__(self, prefijo: str):
+        super().__init__()
+        self.prefijo = prefijo
+
+    def buscar(self, consulta, *, max_resultados=20):
+        resultado = super().buscar(consulta, max_resultados=max_resultados)
+        resultado.vacantes = [v.model_copy(update={"id": f"{self.prefijo}:{v.id.split(':')[1]}", "fuente": self.prefijo,
+                                                   "sueldo_min": None, "sueldo_max": None, "moneda": None})
+                              for v in resultado.vacantes]
+        return resultado
+
+
+@pytest.mark.parametrize("prefijo, se_ofrece", [("himalayas", False), ("getonboard", True)])
+def test_profundizar_solo_si_se_puede_leer(tmp_path, prefijo, se_ofrece):
+    from scout.agent import AgentDecision
+
+    def evaluar(vista):
+        busqueda = next(o for o in vista.observaciones if o["tool"] == "buscar_vacantes")
+        return AgentDecision(action="tool", tool_name="evaluar_fit", arguments={"vacante_ids": busqueda["metadata"]["vacante_ids"]})
+
+    pasos = [AgentDecision(action="tool", tool_name="buscar_vacantes", arguments={"consulta": "python"}), evaluar,
+             AgentDecision(action="final", final_answer="Listo.")]
+    config = ScoutSettings(scout_data_dir=tmp_path, scout_offline=True)
+    agente = ScoutAgent(config, "user-1", provider=FakeProvider(responses=[llm_falso]), decider=ScriptedDecider(pasos),
+                        sources=[_FuenteSinSueldo(prefijo)], fetcher=FixtureDetalleFetcher())
+    agente.memory.guardar_perfil(PERFIL)
+    agente.memory.guardar_preferencias(PREFS)  # con sueldo mínimo: sin sueldo publicado queda FALTA_INFO
+    respuesta = agente.pedir("buscame vacantes de backend python")
+
+    decisiones = [e["payload"] for e in agente.traces.read_all(run_id=respuesta.run_id) if e["event"] == "decision"]
+    falta = [o for o in agente.traces.read_all(run_id=respuesta.run_id)
+             if o["event"] == "observation" and o["payload"]["tool"] == "evaluar_fit"][0]["payload"]["metadata"]["resultados"]
+    assert any(r.get("falta_info") for r in falta)  # hay vacantes con el sueldo faltante
+    assert ("analizar_vacante_profundo" in decisiones[2]["tools_visibles"]) is se_ofrece

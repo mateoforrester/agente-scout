@@ -22,6 +22,16 @@ Swagger / otro programa ─────HTTP──┘                            
 La pantalla no importa el agente: le pide todo a la API (Clase 14). La API también se puede usar
 sola, desde Swagger.
 
+A la derecha del chat, el panel **"Actividad del agente"** muestra en vivo qué hace Scout:
+- el grafo real, con el nodo que corre en azul, lo hecho en verde y la pausa para tu aprobación
+  en ámbar;
+- quién decidió cada paso (código, modelo o vos);
+- cada consulta al modelo, con tokens y milisegundos;
+- cada tool, con su resultado;
+- lo que costó.
+
+![Panel de actividad del agente](docs/img/panel.png)
+
 ## Correrlo
 
 Requisitos: Python 3.12 o más nuevo. Sin API key funciona en **modo demo** (vacantes ficticias y un

@@ -76,7 +76,7 @@ def test_gemini_un_cliente_async_por_event_loop(monkeypatch):
     creados = []
 
     class ClienteFalso:
-        def __init__(self, api_key):
+        def __init__(self, api_key, http_options=None):
             async def generate_content(**_):
                 return SimpleNamespace(text="ok", usage_metadata=None)
             self.models = SimpleNamespace(generate_content=lambda **_: None)

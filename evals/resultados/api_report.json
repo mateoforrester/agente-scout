@@ -1,7 +1,7 @@
 {
   "proyecto": "scout",
   "etapa": "api_y_despliegue (C14)",
-  "generado_utc": "2026-11-17T00:41:18.106300+00:00",
+  "generado_utc": "2026-11-24T20:01:52.756991+00:00",
   "modo": "demo (LLM simulado, vacantes ficticias)",
   "arquitectura": {
     "transporte": "FastAPI",
@@ -19,6 +19,7 @@
       "GET /conversaciones",
       "GET /conversaciones/{conv_id}/inspeccion",
       "GET /conversaciones/{conv_id}/mensajes",
+      "GET /conversaciones/{conv_id}/pedidos",
       "GET /cvs",
       "GET /cvs/{vacante_id}/markdown",
       "GET /cvs/{vacante_id}/pdf",
@@ -79,12 +80,12 @@
     "estado_final": "terminado"
   },
   "eventos": {
-    "json": 29,
-    "replay_sse": 29,
+    "json": 67,
+    "replay_sse": 67,
     "en_vivo": "SSE con progreso durante la ejecución (/pedidos/stream, /decisiones/stream)"
   },
   "despliegue": {
-    "docker_compose": "verificado",
+    "docker_compose": "manual_pending",
     "streamlit_navegador": "manual_pending",
     "limites": [
       "sin autenticación (solo 127.0.0.1)",

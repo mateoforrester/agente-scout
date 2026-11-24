@@ -73,6 +73,9 @@ def test_dato_que_no_aparece(tmp_path):
     resultado = _analizar(registry, "fixture:009", ["sueldo", "modalidad"])
     assert resultado.ok and resultado.metadata["status"] == "partial"
     assert resultado.metadata["no_encontrados"] == ["sueldo", "modalidad"]
+    # Le dice al agente qué significa, para que no la vuelva a analizar (prueba real del 21/11).
+    assert "La página tampoco publica: sueldo, modalidad" in resultado.content
+    assert "no vuelvas a analizar fixture:009" in resultado.content
 
 
 # Revalidar antes de actuar: una vacante que ya no existe queda marcada como cerrada.

@@ -202,7 +202,12 @@ def crear_analizar_vacante(
 
         partes = [f"Encontré: {', '.join(encontrados)}." if encontrados else "No encontré los datos buscados."]
         if no_encontrados:
-            partes.append(f"No aparecen en la página: {', '.join(no_encontrados)}.")
+            # Visto en la prueba real del 21/11: con un "no encontré" a secas, el modelo volvía a
+            # analizar la misma vacante hasta el freno por falta de progreso. Se le dice qué significa.
+            partes.append(
+                f"La página tampoco publica: {', '.join(no_encontrados)}. Es un dato que la empresa no "
+                f"informa: no vuelvas a analizar {vacante.id} para buscarlo; seguí con lo que tenés."
+            )
         if sin_cita:
             partes.append(f"Descarté {', '.join(sin_cita)} porque la cita no aparece en la página.")
         if encontrados:

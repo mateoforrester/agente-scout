@@ -26,8 +26,9 @@ def crear_fuentes(settings, *, pais_residencia: str | None = None) -> list[JobSo
     """Arma la lista de fuentes según la configuración.
 
     - Modo offline: solo el fixture de vacantes ficticias (demo y tests sin internet).
-    - Modo normal: las fuentes núcleo, Get on Board y Himalayas (sin key).
-    Las fuentes opcionales (Remotive, Adzuna) se suman acá cuando estén implementadas.
+    - Modo normal: Get on Board y Himalayas (APIs públicas, sin key).
+    Remotive y Adzuna (las que sugirió Gabriel) se evaluaron y no se integraron: ver
+    PARCIAL_2.md §13 y §16. Una fuente nueva se suma acá sin tocar el agente.
 
     Args:
         settings: `ScoutSettings`.

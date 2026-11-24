@@ -23,7 +23,7 @@ import asyncio
 import json
 from typing import Callable
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from .. import fit_policy
 from ..context import ContextBuilder
@@ -34,11 +34,12 @@ from ..schemas import EvaluacionFit, Perfil, Preferencias, ResultadoFit, Vacante
 from ..security import REGLA_DATOS_NO_INSTRUCCIONES, delimitar, looks_like_instruction_injection
 from ..skills_loader import SkillLoader
 from ..vacancy_repo import VacancyRepo
+from .analizar_vacante import FUENTES_SIN_DETALLE
 from .base import ExecutionContext, Tool, ToolResult, deadline_interno
 
 SKILL = "busqueda-laboral"
 PROMPT_VERSION = "evaluar_fit/v2"
-# Un lote de hasta 10 vacantes con concurrencia 3 y reintentos (PARCIAL_2.md §10).
+# Un lote de hasta 10 vacantes con concurrencia 4 y reintentos (PARCIAL_2.md §10).
 TIMEOUT_S = 90.0
 
 DESCRIPCION = (
@@ -59,6 +60,17 @@ class EvaluarFitArgs(BaseModel):
     """Argumentos que propone el modelo."""
 
     vacante_ids: list[str] = Field(min_length=1, max_length=10)
+
+    @field_validator("vacante_ids")
+    @classmethod
+    def _limpiar_ids(cls, ids: list[str]) -> list[str]:
+        """Tolera errores de tipeo del modelo: espacios, comas o comillas pegadas, y repetidos.
+
+        Visto en una corrida real (20/11): `"himalayas:71869ae62098,"`. Solo se limpia la forma; un
+        id que no existe se sigue rechazando en el guard.
+        """
+        limpios = [i.strip().strip(",;.\"'").strip() for i in ids]
+        return list(dict.fromkeys(i for i in limpios if i))
 
 
 def _perfil_para_prompt(perfil: Perfil) -> str:
@@ -130,7 +142,7 @@ def crear_evaluar_fit(
     skills: SkillLoader,
     cargar_perfil: Callable[[], Perfil | None],
     cargar_preferencias: Callable[[], Preferencias | None],
-    max_concurrency: int = 3,
+    max_concurrency: int = 4,
     timeout_seconds: float = 20.0,
     max_retries: int = 2,
     retry_base_delay_seconds: float = 0.25,
@@ -228,6 +240,7 @@ def crear_evaluar_fit(
         lineas, resumen = [], []
         tokens_in = tokens_out = 0
         titulos = {v.id: f"{v.titulo} · {v.empresa}" for v in vacantes}
+        sin_detalle = {v.id for v in vacantes if v.fuente in FUENTES_SIN_DETALLE}
         for resultado, t_in, t_out, reutilizada in evaluadas:
             if not reutilizada:
                 resultado = resultado.model_copy(update={"candidato_hash": candidato,
@@ -239,6 +252,9 @@ def crear_evaluar_fit(
                 resultado.restricciones_violadas
                 + [f"falta {d}" for d in resultado.falta_info]
                 + [f"aviso: {a}" for a in resultado.advertencias]
+                # Para que el agente no intente profundizar algo que no se puede leer.
+                + (["no se puede profundizar: la fuente no deja leer la página"]
+                   if resultado.falta_info and resultado.vacante_id in sin_detalle else [])
             )
             lineas.append(
                 f"- {resultado.vacante_id} ({titulos.get(resultado.vacante_id, '')}): {resultado.status}, "

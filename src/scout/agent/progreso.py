@@ -17,13 +17,40 @@ from typing import Any
 from langgraph.config import get_stream_writer
 
 
-def emitir(etapa: str, mensaje: str, **detalle: Any) -> None:
-    """Publica un evento de progreso si el grafo se está corriendo en modo stream."""
+def _publicar(datos: dict) -> None:
     try:
         writer = get_stream_writer()
     except RuntimeError:  # fuera de un nodo de LangGraph
         return
-    writer({"etapa": etapa, "mensaje": mensaje, "hora": datetime.now(timezone.utc).isoformat(), **detalle})
+    writer({"hora": datetime.now(timezone.utc).isoformat(), **datos})
+
+
+def emitir(etapa: str, mensaje: str, **detalle: Any) -> None:
+    """Un aviso legible para el recuadro de progreso ("Buscando vacantes…")."""
+    _publicar({"tipo": "progreso", "etapa": etapa, "mensaje": mensaje, **detalle})
+
+
+def emitir_evento(tipo: str, **datos: Any) -> None:
+    """Un hecho para el panel en vivo, como `emit(actor, kind, ...)` de `agente_c13/app/events.py`.
+
+    Tipos: `nodo` (corriendo / hecho / esperando / error), `skill` (qué skill eligió el código),
+    `modelo` (cada decisión del modelo, con tokens y ms) y `tool` (inicio y fin de cada tool).
+    """
+    _publicar({"tipo": tipo, **datos})
+
+
+# Por qué el código eligió la skill (el `reason` de `SkillLoader.choose`, C10 p11), en palabras.
+_MOTIVOS_SKILL = {
+    "selected": "por las señales del pedido",
+    "pedido_explicito": "por el botón Adaptar CV",
+    "fallback:no_candidate": "por defecto: el pedido no coincidió con ninguna",
+    "fallback:low_confidence": "por defecto: coincidencia débil",
+    "fallback:ambiguous": "por defecto: el pedido coincidía con más de una",
+}
+
+
+def motivo_skill(reason: str | None) -> str:
+    return _MOTIVOS_SKILL.get(reason or "", reason or "sin motivo")
 
 
 # Qué se muestra antes de ejecutar cada tool (sin datos personales).

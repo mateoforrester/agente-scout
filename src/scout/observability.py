@@ -78,6 +78,23 @@ class JsonlTraceStore:
             file.write(json.dumps(asdict(item), ensure_ascii=False, default=str) + "\n")
         return item
 
+    def borrar_runs(self, run_ids: set[str]) -> int:
+        """Saca de la traza todos los eventos de esos pedidos (privacidad: "borrar todo").
+
+        Reescribe el archivo en uno temporal y lo reemplaza de una vez, así nunca queda a medias.
+
+        Returns:
+            Cantidad de eventos borrados.
+        """
+        if not self.path.exists() or not run_ids:
+            return 0
+        lineas = self.path.read_text(encoding="utf-8").splitlines()
+        quedan = [linea for linea in lineas if linea.strip() and json.loads(linea)["run_id"] not in run_ids]
+        temporal = self.path.with_suffix(".tmp")
+        temporal.write_text("".join(linea + "\n" for linea in quedan), encoding="utf-8")
+        temporal.replace(self.path)
+        return len([l for l in lineas if l.strip()]) - len(quedan)
+
     def read_all(self, *, run_id: str | None = None) -> list[dict]:
         """Lee todos los eventos, opcionalmente filtrando por run."""
         if not self.path.exists():

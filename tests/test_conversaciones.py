@@ -94,7 +94,9 @@ def test_inspeccion_legible(tmp_path):
     eventos = inspeccion.eventos_del_run(agente.traces, run_id)
 
     filas = inspeccion.traza_legible(eventos)
-    assert filas[0]["evento"] == "run_started" and any("buscar_vacantes" in f["detalle"] for f in filas)
+    # Primero el nodo "preparar" empieza; adentro arranca el pedido (run_started).
+    assert [f["evento"] for f in filas[:2]] == ["node_started", "run_started"]
+    assert any("buscar_vacantes" in f["detalle"] for f in filas)
     estado = inspeccion.estado_legible(agente.estado(run_id), input_usd_per_million=1.0)
     assert estado["proximo_nodo"] == "aprobar_intencion" and estado["esperando"] == "tu decisión"
     assert estado["accion_pendiente"]["tool"] == "adaptar_cv"

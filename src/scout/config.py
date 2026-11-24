@@ -38,9 +38,12 @@ class ScoutSettings(BaseSettings):
     cv_model: str | None = None
 
     request_timeout_seconds: float = Field(default=20.0, gt=0)
+    # Tope de cada llamada HTTP a Gemini (también las síncronas, como la del agente). Generoso: es la
+    # red de seguridad para que ninguna conexión colgada bloquee un pedido para siempre.
+    gemini_http_timeout_seconds: float = Field(default=90.0, gt=0, le=600)
     max_retries: int = Field(default=2, ge=0, le=8)
     retry_base_delay_seconds: float = Field(default=0.25, ge=0)
-    max_concurrency: int = Field(default=3, ge=1, le=32)
+    max_concurrency: int = Field(default=4, ge=1, le=32)
 
     # Precios para estimar costo por run (tokenomics, C1).
     input_usd_per_million: float = Field(default=0.25, ge=0)
@@ -52,9 +55,6 @@ class ScoutSettings(BaseSettings):
     # memoria igual va con namespace por usuario (C10 p20).
     scout_user_id: str = Field(default="local", min_length=1)
     scout_offline: bool = True
-    scout_enable_remotive: bool = False
-    adzuna_app_id: str | None = None
-    adzuna_app_key: SecretStr | None = None
 
     # -- Límites del agente: "un agente no es un while True" (C9 p15) -----
     scout_max_steps: int = Field(default=12, ge=1, le=50)
@@ -104,11 +104,6 @@ class ScoutSettings(BaseSettings):
         return self.cv_model or self.default_model
 
     @property
-    def adzuna_enabled(self) -> bool:
-        """Adzuna es opcional: se activa solo con app_id y app_key configurados."""
-        return bool(self.adzuna_app_id) and self.adzuna_app_key is not None
-
-    @property
     def memory_db_path(self) -> Path:
         """SQLite del `MemoryStore` (perfil y preferencias, C10)."""
         return self.scout_data_dir / "memory.sqlite"
@@ -130,7 +125,6 @@ class ScoutSettings(BaseSettings):
 
     def safe_dict(self) -> dict:
         """Configuración apta para logs: los secretos quedan enmascarados."""
-        data = self.model_dump(exclude={"gemini_api_key", "adzuna_app_key"})
+        data = self.model_dump(exclude={"gemini_api_key"})
         data["gemini_api_key"] = "***configurada***" if self.gemini_api_key else None
-        data["adzuna_app_key"] = "***configurada***" if self.adzuna_app_key else None
         return data

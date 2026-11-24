@@ -1,0 +1,7 @@
+# Configuración de la interfaz (Streamlit la lee desde la carpeta donde se corre: scout/).
+[client]
+# Sin el menú de desarrollo ni el botón "Deploy": la app es para la persona que busca trabajo.
+toolbarMode = "minimal"
+
+[browser]
+gatherUsageStats = false

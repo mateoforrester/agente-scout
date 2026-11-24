@@ -103,12 +103,12 @@ class ClienteScout:
                         evento = linea[7:]
                     elif linea.startswith("data: "):
                         datos = json.loads(linea[6:])
-                        if evento in ("progreso", "nodo"):
-                            al_progresar(datos)
-                        elif evento in ("pausado", "terminado"):
+                        if evento in ("pausado", "terminado"):
                             final = datos
                         elif evento == "run_error":
                             raise ApiError(500, f"El pedido falló ({datos.get('error')})")
+                        else:  # progreso, nodo, skill, modelo, tool: lo que pasa mientras trabaja
+                            al_progresar(datos)
         except httpx.TransportError as exc:
             raise ApiCaidaError(f"Se cortó la conexión con {self.base_url}") from exc
         if final is None:

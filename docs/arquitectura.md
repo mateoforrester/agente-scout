@@ -95,12 +95,13 @@ graph TD;
 | DELETE | `/conversaciones/{conv_id}` | Borra el chat y los pedidos. Perfil, evaluaciones y CV quedan (son del usuario). | 204, 404, 422 |
 | GET | `/conversaciones/{conv_id}/mensajes` | El chat, con `respondida` y la pausa `activo` (versión y hash) de cada mensaje. Solo lee. | 200, 404, 422 |
 | POST | `/conversaciones/{conv_id}/sincronizar` | Publica en el chat las pausas que quedaron sin mensaje (por ejemplo, tras una caída). | 200, 404, 422 |
-| POST | `/conversaciones/{conv_id}/cv` | CV adjunto (PDF o DOCX): se ocultan los datos personales y aparece el formulario en el chat. | 201, 404, 413, 422 |
+| POST | `/conversaciones/{conv_id}/cv` | CV adjunto (PDF o DOCX): se ocultan los datos personales y aparece el formulario en el chat. | 201, 404, 413, 422, 503 |
 | POST | `/conversaciones/{conv_id}/perfil/demo` | Solo en modo demo: el perfil ficticio como formulario para confirmar. | 201, 404, 409, 422 |
 | POST | `/conversaciones/{conv_id}/perfil/edicion` | Muestra el perfil confirmado como formulario en el chat. | 201, 404, 422 |
 | POST | `/conversaciones/{conv_id}/perfil/confirmacion` | La persona confirmó el formulario: recién ahora se escribe en la memoria (Write Gate, C10). | 200, 404, 409, 422 |
 | GET | `/perfil` | Perfil y preferencias confirmados (memoria persistente). El contacto no se devuelve. | 200, 404 |
 | POST | `/conversaciones/{conv_id}/pedidos` | Un mensaje al agente. Responde cuando termina o cuando pausa esperando tu decisión. | 201, 404, 422 |
+| GET | `/conversaciones/{conv_id}/pedidos` | Lo que costó la conversación: los pedidos al agente y lo que usó el modelo fuera de él (carga del CV, | 200, 404, 422 |
 | POST | `/conversaciones/{conv_id}/pedidos/stream` | Lo mismo, pero con el progreso **en vivo** por SSE (`curl -N`). | 200, 404, 422 |
 | POST | `/conversaciones/{conv_id}/adaptaciones` | Pedido explícito de adaptar el CV para una vacante (el botón de la tarjeta). | 201, 404, 422 |
 | POST | `/conversaciones/{conv_id}/adaptaciones/stream` | Lo mismo, con el progreso en vivo. | 200, 404, 422 |
@@ -108,7 +109,7 @@ graph TD;
 | POST | `/runs/{run_id}/decisiones` | Aprobar, editar o rechazar la pausa vigente. 409 si la versión o el hash son viejos. | 200, 404, 409, 422 |
 | POST | `/runs/{run_id}/decisiones/stream` | Lo mismo, con el progreso en vivo (por ejemplo, mientras genera el CV). | 200, 404, 422 |
 | GET | `/vacantes` | Vacantes con su última evaluación (para dibujar las tarjetas de una vez). | 200, 422 |
-| POST | `/conversaciones/{conv_id}/vacantes` | Vacante pegada a mano: se registra, se evalúa y aparece como tarjeta en el chat. | 201, 404, 422 |
+| POST | `/conversaciones/{conv_id}/vacantes` | Vacante pegada a mano: se registra, se evalúa y aparece como tarjeta en el chat. | 201, 404, 422, 503 |
 | POST | `/conversaciones/{conv_id}/feedback` | 👍 / 👎 sobre una vacante; si el motivo es una regla general, queda una pregunta en el chat. | 200, 404, 422 |
 | POST | `/conversaciones/{conv_id}/preferencias/respuesta` | Sí / no a "¿lo tengo en cuenta de ahora en más?" (solo con un sí se guarda). | 200, 404, 409, 422 |
 | GET | `/cvs` | Los CV adaptados que aceptaste (última versión de cada vacante). | 200 |

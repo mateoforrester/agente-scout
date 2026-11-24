@@ -82,3 +82,15 @@ def test_reintenta_solo_errores_transitorios():
     with pytest.raises(RateLimitError):
         decider.decide(VISTA)
     assert len(llamadas) == 3  # 1 intento + 2 reintentos
+
+
+# Toda llamada a Gemini tiene tiempo máximo: una conexión colgada no bloquea un pedido para siempre
+# (examen en vivo del 21/11: un hilo parado 11 minutos en SSL_read).
+def test_clientes_de_gemini_con_timeout():
+    from scout.agent.deciders import GeminiDecider
+    from scout.llm.providers import GeminiProvider
+
+    decider = GeminiDecider("key-falsa", "modelo", http_timeout_s=45)
+    assert decider.client._api_client._http_options.timeout == 45_000
+    provider = GeminiProvider("key-falsa", "modelo", http_timeout_s=30)
+    assert provider.client._api_client._http_options.timeout == 30_000

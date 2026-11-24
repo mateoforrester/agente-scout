@@ -60,3 +60,14 @@ def test_examen_offline():
     # El baseline sin reglas recomienda vacantes que no cumplen: Scout tiene que ganarle en eso.
     assert reporte["evaluador"]["b1_palabras_clave"]["resumen"]["falsos_avanzar"] > scout["falsos_avanzar"]
     assert "| Acierto de recomendación |" in runner._tabla_md(reporte)
+
+
+# Una corrida parcial (--solo evaluador) no pisa el reporte completo: su Definition of Done daría
+# por aprobado al agente sin haberlo corrido (pasó el 21/11).
+def test_corrida_parcial_no_pisa_el_reporte(tmp_path):
+    runner = _runner()
+    runner.RESULTADOS = tmp_path
+    reporte = runner.correr("offline", 1, "evaluador")
+    detalle = runner.escribir(reporte)
+    assert detalle.exists()
+    assert not (tmp_path / "ULTIMO.md").exists() and not (tmp_path / "scout_report.json").exists()

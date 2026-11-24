@@ -131,7 +131,8 @@ class ScoutAgent:
             decider = (
                 # El decider es el paso más frecuente: ante un 503 ("high demand") vale esperar un poco más.
                 GeminiDecider(settings.api_key_value(), settings.default_model,
-                              max_retries=max(3, settings.max_retries), base_delay_s=1.0)
+                              max_retries=max(3, settings.max_retries), base_delay_s=1.0,
+                              http_timeout_s=settings.gemini_http_timeout_seconds)
                 if settings.use_real_gemini
                 else OfflineDecider()
             )
@@ -188,18 +189,14 @@ class ScoutAgent:
     def _correr(self, entrada: Any, config: dict, al_progresar: Callable[[dict], None] | None) -> dict:
         """Corre el grafo. Con `al_progresar`, en modo stream: avisa cada paso mientras trabaja.
 
-        Recibe dos tipos de evento: `{"tipo": "progreso", ...}` (lo que emiten los nodos con
-        `progreso.emitir`) y `{"tipo": "nodo", "nodo": ...}` (qué nodo terminó, `updates`).
+        Cada evento trae su `tipo` (ver `progreso.py`): `progreso` (aviso legible), `nodo`
+        (corriendo / hecho / esperando / error), `skill`, `modelo` y `tool`. Los emiten los nodos
+        del grafo mientras trabajan (`stream_mode="custom"`, como el agente de referencia de C13).
         """
         if al_progresar is None:
             return self.graph.invoke(entrada, config)
-        for modo, dato in self.graph.stream(entrada, config, stream_mode=["custom", "updates"]):
-            if modo == "custom":
-                al_progresar({"tipo": "progreso", **dato})
-            elif modo == "updates":
-                for nodo in dato:
-                    if nodo != "__interrupt__":
-                        al_progresar({"tipo": "nodo", "nodo": nodo})
+        for dato in self.graph.stream(entrada, config, stream_mode="custom"):
+            al_progresar(dato)
         # La salida equivalente a `invoke`: el state final y, si quedó en pausa, la interrupción.
         snapshot = self.graph.get_state(config)
         salida = dict(snapshot.values)

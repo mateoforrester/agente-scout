@@ -128,11 +128,27 @@ def restricciones_violadas(
     return violadas, advertencias
 
 
+# Aviso cuando la vacante encaja pero no publica el sueldo (ver `recomendacion`).
+AVISO_SUELDO_NO_PUBLICADO = "Sueldo no publicado: confirmalo en la entrevista"
+
+
+def solo_falta_sueldo(faltan: list[str]) -> bool:
+    """El único dato que falta es el sueldo (modalidad y países sí están)."""
+    return list(faltan) == ["sueldo"]
+
+
 def recomendacion(evaluacion: EvaluacionFit, *, violadas: list[str], faltan: list[str], sospechosa: bool) -> Recomendacion:
-    """Etiqueta de recomendación con reglas de negocio post-modelo (C2 p17)."""
+    """Etiqueta de recomendación con reglas de negocio post-modelo (C2 p17).
+
+    El sueldo es el único dato faltante que **no bloquea** "avanzar": casi ninguna vacante real
+    lo publica (9 de 10 en la prueba del 21/11) y se habla en la entrevista. Modalidad o países
+    faltantes sí bloquean: deciden si la persona puede postularse. El status sigue siendo
+    `FALTA_INFO` (la suficiencia se informa aparte de la recomendación, C7 p9-11).
+    """
     if violadas:
         return "descartar"
-    if faltan or sospechosa or evaluacion.confianza < CONFIANZA_MINIMA:
+    faltan_bloqueantes = [] if solo_falta_sueldo(faltan) else faltan
+    if faltan_bloqueantes or sospechosa or evaluacion.confianza < CONFIANZA_MINIMA:
         return "revisar"
     if evaluacion.fit >= UMBRAL_AVANZAR:
         return "avanzar"
@@ -155,6 +171,9 @@ def decidir(
     violadas, advertencias = restricciones_violadas(vacante, prefs, sector=evaluacion.sector)
     if sospecha_inyeccion:
         advertencias.append("La vacante contiene texto que parece una instrucción al asistente: se ignoró")
+    etiqueta = recomendacion(evaluacion, violadas=violadas, faltan=faltan, sospechosa=sospecha_inyeccion)
+    if etiqueta == "avanzar" and solo_falta_sueldo(faltan):
+        advertencias.append(AVISO_SUELDO_NO_PUBLICADO)
     return ResultadoFit(
         vacante_id=vacante.id,
         status="FALTA_INFO" if faltan else "EVALUADA",
@@ -162,7 +181,7 @@ def decidir(
         restricciones_violadas=violadas,
         falta_info=faltan,
         advertencias=advertencias,
-        recomendacion=recomendacion(evaluacion, violadas=violadas, faltan=faltan, sospechosa=sospecha_inyeccion),
+        recomendacion=etiqueta,
         version_skill=version_skill,
         version_prompt=version_prompt,
     )

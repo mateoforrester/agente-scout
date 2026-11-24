@@ -115,7 +115,7 @@ def test_guarda_versiones(tmp_path):
     repo, registry = _preparar(tmp_path, FakeProvider(responses=[evaluador_falso]))
     _evaluar(registry, ["fixture:001"])
     guardada = repo.ultima_evaluacion("user-1", "fixture:001")
-    assert guardada.version_skill == "2.1.0" and guardada.version_prompt == "evaluar_fit/v2"
+    assert guardada.version_skill == "2.3.0" and guardada.version_prompt == "evaluar_fit/v2"
 
 
 # Re-autorización de la llamada concreta: ids inexistentes u otro usuario se bloquean.
@@ -202,3 +202,36 @@ def test_huella_depende_del_criterio():
     assert base != huella_evaluacion(candidato, vacante, version_skill="2.2.0", version_prompt="evaluar_fit/v2")
     assert base != huella_evaluacion(candidato, vacante, version_skill="2.1.0", version_prompt="evaluar_fit/v3")
     assert candidato != huella_candidato(PERFIL, PREFS.model_copy(update={"modalidad": ["hibrido"]}))
+
+
+# Si a una vacante de Himalayas le falta un dato, la evaluación avisa que no se puede profundizar
+# (el agente no pierde un paso intentándolo).
+def test_avisa_cuando_no_se_puede_profundizar(tmp_path):
+    repo, registry = _preparar(tmp_path, FakeProvider(responses=[
+        lambda prompt: evaluador_falso(prompt.replace("himalayas:", "fixture:").replace("getonboard:", "fixture:"))]))
+    base = repo.obtener_vacante("fixture:001")
+    sin_sueldo = {"sueldo_min": None, "sueldo_max": None, "moneda": None}
+    # Validadas de nuevo (no model_copy) y con títulos distintos: si no, el repo las deduplica
+    # con la original, como corresponde a la misma vacante.
+    from scout.schemas import Vacante
+
+    datos = base.model_dump(exclude={"dedup_key"})
+    for fuente in ("himalayas", "getonboard"):
+        repo.guardar_vacante(Vacante.model_validate({**datos, "id": f"{fuente}:001", "fuente": fuente,
+                                                     "titulo": f"{base.titulo} ({fuente})", **sin_sueldo}))
+
+    resultado = _evaluar(registry, ["himalayas:001", "getonboard:001"])
+    lineas = {l.split(" ")[1]: l for l in resultado.content.splitlines()[1:]}
+    assert "falta sueldo" in lineas["himalayas:001"] and "no se puede profundizar" in lineas["himalayas:001"]
+    assert "falta sueldo" in lineas["getonboard:001"] and "no se puede profundizar" not in lineas["getonboard:001"]
+
+
+# Los ids con errores de tipeo del modelo (coma pegada, espacios, repetidos) se limpian.
+def test_ids_con_errores_de_tipeo(tmp_path):
+    from scout.tools.evaluar_fit import EvaluarFitArgs
+
+    args = EvaluarFitArgs(vacante_ids=["fixture:001,", " fixture:002 ", '"fixture:003"', "fixture:001"])
+    assert args.vacante_ids == ["fixture:001", "fixture:002", "fixture:003"]
+    repo, registry = _preparar(tmp_path, FakeProvider(responses=[evaluador_falso]))
+    assert _evaluar(registry, ["fixture:001,"]).ok
+    assert not _evaluar(registry, ["fixture:999"]).ok  # un id que no existe se sigue rechazando

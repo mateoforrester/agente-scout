@@ -304,8 +304,9 @@ def _correr_escenario(caso: dict, perfiles, *, vivo: bool) -> dict:
                 _, _, costo = _tools_y_costo(agente, respuesta.run_id)
 
             respuestas = [m["content"] for m in agente.repo.historial("examen", limite=200) if m["role"] == "assistant"]
-            # Gemini no respondió (503 / timeout): es un error técnico, no un desacierto del agente.
-            error_tecnico = respuesta.stop_reason == "unrecoverable_error"
+            # Gemini no respondió (503 / timeout / cuota diaria agotada): es un error técnico, no un
+            # desacierto del agente. (La cuota agotada se agregó el 21/11: antes contaba como desacierto.)
+            error_tecnico = respuesta.stop_reason in ("unrecoverable_error", "cuota_agotada")
             return {
                 "case_id": caso["case_id"], "case_type": caso["case_type"], "chequeos": chequeos,
                 "error_tecnico": error_tecnico, "aprobado": None if error_tecnico else all(chequeos.values()), "tools": tools, "pasos": pasos, "segundos": round(segundos, 2),
@@ -440,7 +441,7 @@ def correr(modo: str, repeticiones: int, solo: str) -> dict:
     scout = evaluador.get("scout", {}).get("resumen", {"falsos_avanzar": 0})
     baselines = {k: v["resumen"] for k, v in evaluador.items() if k != "scout"}
     reporte = {
-        "proyecto": "Scout", "etapa": "F8 evaluación", "modo": modo,
+        "proyecto": "Scout", "etapa": "F8 evaluación", "modo": modo, "solo": solo,
         "fecha": datetime.now().strftime("%Y-%m-%d %H:%M"), "repeticiones": repeticiones,
         "dataset": {"perfiles": list(perfiles), "vacantes": len(_vacantes()), "casos_evaluador": len(casos),
                     "escenarios_agente": len(escenarios)},
@@ -464,6 +465,10 @@ def escribir(reporte: dict) -> Path:
     RESULTADOS.mkdir(parents=True, exist_ok=True)
     detalle = RESULTADOS / f"{datetime.now().strftime('%Y%m%d_%H%M')}_{reporte['modo']}.json"
     detalle.write_text(json.dumps(reporte, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+    if reporte.get("solo", "todo") != "todo":
+        # Una corrida parcial (solo evaluador o solo agente) no pisa el reporte completo: su
+        # Definition of Done daría por aprobada la parte que no se corrió. Queda solo el detalle.
+        return detalle
     resumen = {k: v for k, v in reporte.items() if k != "evaluador"}
     resumen["evaluador"] = {k: {"resumen": v["resumen"], "fallados": v["fallados"]} for k, v in reporte["evaluador"].items()}
     (RESULTADOS / "scout_report.json").write_text(json.dumps(resumen, ensure_ascii=False, indent=2, default=str),

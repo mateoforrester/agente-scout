@@ -122,9 +122,9 @@ def test_conversaciones_y_panel(app):
     app.chat_input[0].set_value("buscame algo de atención al cliente").run()
     assert "¿Te adapto el CV" in _textos(app)
 
-    app.toggle(key="ver_panel").set_value(True).run()
+    assert app.toggle(key="ver_panel").value is True  # el panel está prendido por defecto
     assert not app.exception
-    assert [t.label for t in app.tabs] == ["Traza", "State", "Contexto", "Memoria"]
+    assert [t.label for t in app.tabs] == ["Traza", "Modelo", "Pedidos", "State", "Contexto", "Memoria", "Nodo"]
     assert any("aprobar_intencion" in m.value for m in app.markdown)
 
     # Una conversación nueva arranca vacía, pero el perfil se comparte (no pide el CV).
@@ -201,3 +201,83 @@ def test_la_interfaz_no_importa_el_agente():
     for archivo in (RAIZ / "app").glob("*.py"):
         codigo = archivo.read_text(encoding="utf-8")
         assert not re.search(r"^\s*(from|import)\s+scout\b", codigo, re.MULTILINE), archivo.name
+
+
+# -- Panel "Actividad del agente" (referencias: laboratorio de C13 y demo GIntegraIA) ------------
+
+def _dot(prueba) -> str:
+    graficos = prueba.get("graphviz_chart")
+    assert graficos, "el panel tiene que dibujar el grafo"
+    return graficos[0].proto.spec
+
+
+def _color_de(dot: str, nodo: str) -> str:
+    linea = next(l for l in dot.splitlines() if l.strip().startswith(f'"{nodo}" ['))
+    return re.search(r'fillcolor="([^"]+)"', linea).group(1)
+
+
+def test_panel_en_vivo_con_grafo_chips_y_costos(app):
+    from estilo import COLORES  # paleta de la interfaz (app/ está en el path del runner de la app)
+
+    # Sin pedidos: el grafo está, todo en gris, con su leyenda y un estado vacío cuidado.
+    assert all(_color_de(_dot(app), n) == COLORES["sin_ejecutar"][0] for n in ("preparar", "decidir"))
+    assert "Todavía no hay pedidos" in _textos(app) and "no se ejecutó" in _textos(app)
+
+    _boton(app, "Usar el perfil de ejemplo (demo)").click().run()
+    _boton(app, "Confirmar perfil y preferencias").click().run()
+    app.chat_input[0].set_value("buscame algo de atención al cliente").run()
+    assert not app.exception
+
+    # Después del pedido: lo recorrido en verde, la pausa en ámbar, lo que no se ejecutó en gris.
+    dot = _dot(app)
+    assert _color_de(dot, "preparar") == COLORES["hecho"][0]
+    assert _color_de(dot, "ejecutar_tool") == COLORES["hecho"][0]
+    assert _color_de(dot, "aprobar_intencion") == COLORES["esperando"][0]
+    assert _color_de(dot, "generar_cv") == COLORES["sin_ejecutar"][0]
+    assert "style=dashed" in dot  # las rutas condicionales se ven punteadas
+
+    textos = _textos(app)
+    assert "Esperando tu decisión" in textos and "decisiones del agente" in textos
+    assert "Decidido por" in textos and "C11 HITL" in textos
+    assert "tokens · USD" in textos  # costo del pedido debajo de su respuesta y en la barra lateral
+
+    # Elegir un nodo muestra su ficha (qué hace, quién decide, dónde está, de qué clase sale).
+    app.selectbox(key="nodo_sel").set_value("aprobar_intencion").run()
+    assert "Quién decide" in _textos(app) and "C11" in _textos(app)
+    assert 'color="#7c3aed"' in _dot(app)  # el nodo elegido se marca en el grafo
+
+    # Ocultar el panel no rompe nada: el chat sigue igual.
+    app.toggle(key="ver_panel").set_value(False).run()
+    assert not app.exception and not app.get("graphviz_chart") and "¿Te adapto el CV" in _textos(app)
+
+
+# La interfaz no escribe nombres de nodos a mano: el grafo sale de /arquitectura (del grafo compilado).
+def test_la_interfaz_no_hardcodea_el_grafo():
+    from scout.agent.graph import NODOS_INFO
+
+    codigo = " ".join(f.read_text(encoding="utf-8") for f in (RAIZ / "app").glob("*.py"))
+    for nodo in NODOS_INFO:
+        assert f'"{nodo}"' not in codigo and f"'{nodo}'" not in codigo, nodo
+
+
+# Barra lateral (revisión del 24/11): perfil, borrar la única conversación y "Borrar todo" que no
+# queda armado después de usarse.
+def test_barra_lateral(app):
+    _boton(app, "Usar el perfil de ejemplo (demo)").click().run()
+    _boton(app, "Confirmar perfil y preferencias").click().run()
+    assert any("Valeria" in m.value for m in app.sidebar.markdown)  # el nombre, junto a su botón
+    _boton(app, "Ver o editar mi perfil").click().run()
+    assert not app.exception and app.get("form")
+
+    # Con una sola conversación también se puede borrar: se abre una nueva vacía.
+    app.chat_input[0].set_value("buscame algo de atención al cliente").run()
+    app.checkbox(key="borrar_conv").check().run()
+    _boton(app, "🗑️ Confirmar borrado").click().run()
+    assert not app.exception and "¿Te adapto el CV" not in _textos(app)
+    assert app.checkbox(key="borrar_conv").value is False
+
+    app.checkbox(key="confirmar_borrar_todo").check().run()
+    _boton(app, "Borrar todo").click().run()
+    assert not app.exception
+    assert app.checkbox(key="confirmar_borrar_todo").value is False
+    assert not [b for b in app.button if b.label == "Borrar todo"]

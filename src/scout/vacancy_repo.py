@@ -115,6 +115,21 @@ CREATE TABLE IF NOT EXISTS mensajes (
     datos_json TEXT,
     created_at TEXT NOT NULL
 );
+-- Lo que usa el modelo por fuera del agente (carga del CV, vacante pegada) y la confirmación del
+-- perfil: no son pedidos al grafo, pero también se trazan y cuestan. Su `op_id` es el `run_id` de sus
+-- eventos en la traza, así se borran junto con la conversación o con "Borrar todo".
+CREATE TABLE IF NOT EXISTS operaciones (
+    op_id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    conv_id TEXT,
+    tipo TEXT NOT NULL,
+    descripcion TEXT NOT NULL,
+    resultado TEXT NOT NULL,
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    costo_usd REAL NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_msg_user ON mensajes (user_id, mensaje_id);
 CREATE INDEX IF NOT EXISTS idx_eval_user_vac ON evaluaciones (user_id, vacante_id);
 CREATE INDEX IF NOT EXISTS idx_fb_user ON feedback (user_id, vacante_id);
@@ -139,6 +154,10 @@ class VacancyRepo:
             conn.executescript(_SCHEMA)
             # Bases creadas con una versión anterior del schema.
             self._agregar_columna(conn, "runs", "thread_id", "TEXT NOT NULL DEFAULT ''")
+            # Costo del pedido, guardado al cerrarlo (panel "Qué está haciendo Scout").
+            for columna, tipo in (("input_tokens", "INTEGER"), ("output_tokens", "INTEGER"), ("costo_usd", "REAL"),
+                                  ("stop_reason", "TEXT"), ("terminado_at", "TEXT")):
+                self._agregar_columna(conn, "runs", columna, tipo)
             self._agregar_columna(conn, "acciones", "estado", "TEXT NOT NULL DEFAULT 'confirmed'")
             self._agregar_columna(conn, "acciones", "intentos", "INTEGER NOT NULL DEFAULT 1")
             self._agregar_columna(conn, "mensajes", "tipo", "TEXT NOT NULL DEFAULT 'texto'")
@@ -467,6 +486,49 @@ class VacancyRepo:
             ).fetchall()
         return [row["run_id"] for row in rows]
 
+    def cerrar_run(self, run_id: str, *, input_tokens: int, output_tokens: int, costo_usd: float,
+                   stop_reason: str | None) -> None:
+        """Guarda cómo terminó un pedido: tokens, costo y motivo (para el panel y la barra lateral)."""
+        with self._connection() as conn:
+            conn.execute("UPDATE runs SET input_tokens=?, output_tokens=?, costo_usd=?, stop_reason=?, "
+                         "terminado_at=? WHERE run_id=?",
+                         (int(input_tokens or 0), int(output_tokens or 0), float(costo_usd or 0), stop_reason,
+                          utc_now().isoformat(), run_id))
+
+    def pedidos(self, user_id: str, *, conv_id: str | None = None, limite: int = 50) -> list[dict]:
+        """Pedidos del usuario (de una conversación), del más reciente al más viejo, con su costo."""
+        filtro, params = ("AND conv_id=?", [conv_id]) if conv_id else ("", [])
+        with self._connection() as conn:
+            rows = conn.execute(
+                "SELECT run_id, objetivo, created_at, terminado_at, input_tokens, output_tokens, costo_usd, "
+                f"stop_reason FROM runs WHERE user_id=? {filtro} ORDER BY rowid DESC LIMIT ?",
+                (user_id, *params, limite),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def registrar_operacion(self, user_id: str, op_id: str, *, conv_id: str | None, tipo: str, descripcion: str,
+                            resultado: str, input_tokens: int = 0, output_tokens: int = 0,
+                            costo_usd: float = 0.0) -> None:
+        """Guarda una operación fuera del agente (carga del CV, vacante pegada, perfil confirmado)."""
+        with self._connection() as conn:
+            conn.execute(
+                "INSERT INTO operaciones (op_id, user_id, conv_id, tipo, descripcion, resultado, input_tokens,"
+                " output_tokens, costo_usd, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (op_id, user_id, conv_id, tipo, descripcion, resultado, input_tokens, output_tokens, costo_usd,
+                 utc_now().isoformat()),
+            )
+
+    def operaciones(self, user_id: str, *, conv_id: str | None = None, limite: int = 50) -> list[dict]:
+        """Operaciones fuera del agente, de la más reciente a la más vieja."""
+        filtro, params = ("AND conv_id=?", [conv_id]) if conv_id else ("", [])
+        with self._connection() as conn:
+            rows = conn.execute(
+                "SELECT op_id, tipo, descripcion, resultado, input_tokens, output_tokens, costo_usd, created_at"
+                f" FROM operaciones WHERE user_id=? {filtro} ORDER BY created_at DESC LIMIT ?",
+                (user_id, *params, limite),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def run_del_usuario(self, user_id: str, run_id: str) -> bool:
         """¿El pedido existe y es de este usuario? (la API responde 404 si no)."""
         with self._connection() as conn:
@@ -515,7 +577,7 @@ class VacancyRepo:
         """Borra el chat y los pedidos de una conversación. Lo que es del usuario (perfil,
         evaluaciones, rechazos, CV) se conserva: no pertenece a una charla."""
         with self._connection() as conn:
-            for tabla in ("mensajes", "runs", "conversaciones"):
+            for tabla in ("mensajes", "runs", "operaciones", "conversaciones"):
                 conn.execute(f"DELETE FROM {tabla} WHERE user_id=? AND conv_id=?", (user_id, conv_id))
 
     def migrar_sin_conversacion(self, user_id: str) -> str | None:
@@ -625,8 +687,8 @@ class VacancyRepo:
         Las vacantes no se borran: son datos públicos de las fuentes, no del usuario.
         """
         with self._connection() as conn:
-            for tabla in ("evaluaciones", "feedback", "rechazos", "cvs", "acciones", "runs", "mensajes",
-                          "conversaciones"):
+            for tabla in ("evaluaciones", "feedback", "rechazos", "cvs", "acciones", "runs", "operaciones",
+                          "mensajes", "conversaciones"):
                 conn.execute(f"DELETE FROM {tabla} WHERE user_id=?", (user_id,))
 
     def cvs_finales(self, user_id: str) -> list[CVAdaptado]:

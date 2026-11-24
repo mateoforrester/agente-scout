@@ -23,7 +23,7 @@ posteriores y de lo que mostró probar el agente con un CV real:
 | Tema | Parcial 1 | Parcial 2 | Origen |
 |---|---|---|---|
 | **Alcance** | Búsqueda laboral tech | **Cualquier rubro** (administración, atención al cliente, salud, oficios, tecnología…). Las fuentes de la v1 son mayormente tech/remoto: limitación documentada (sección 16) | Decisión del usuario |
-| Fuentes | Una o dos APIs (Remotive, Adzuna) | Get on Board + Himalayas (núcleo, sin key) · Remotive + Adzuna (opcionales) | Feedback de Gabriel; relevamiento de APIs |
+| Fuentes | Una o dos APIs (Remotive, Adzuna) | Get on Board + Himalayas (APIs documentadas, sin key) detrás de adaptadores desacoplados. Remotive y Adzuna, las que sugirió Gabriel, se evaluaron con llamadas reales y no se integraron (sección 13) | Feedback de Gabriel; relevamiento y prueba de APIs |
 | **Skills** | Una skill por tarea | Las skills **guían al agente**: se elige una por pedido en la preparación y entra a su contexto; las tools solo leen recursos de la skill como datos | C10 p5-8, p11, p22 |
 | Memoria | JSON estructurado | `MemoryStore` SQLite con Write Gate, provenance, TTL y supersede | C10 p16-20 |
 | HITL | Un punto antes de adaptar el CV | Dos puntos (aprobar la intención y revisar el CV), con policy después de cada aprobación, revalidación de la vacante y recuperación ante caídas | C11 p8-12 |
@@ -389,12 +389,12 @@ completa se genera desde el código en [`docs/arquitectura.md`](arquitectura.md)
 | `GET /arquitectura` | nodos y aristas del grafo, tools, skills: leídos del código que corre | 200 |
 | `GET` · `POST` · `DELETE /conversaciones…` | listar (con pausas ⏸), crear, borrar | 200 / 201 / 204 / 404 |
 | `GET /conversaciones/{id}/mensajes` | el chat, con `respondida` y la pausa `activo` (versión y hash) de cada mensaje; contacto oculto salvo `con_contacto=true` (para prellenar el formulario) | 200 / 404 |
-| `POST …/cv` · `…/perfil/demo` · `…/perfil/edicion` · `…/perfil/confirmacion` | onboarding: CV (PDF/DOCX, máx. 10 MB) → formulario → confirmar (el servidor valida) | 201 / 404 / 409 / 413 / 422 |
+| `POST …/cv` · `…/perfil/demo` · `…/perfil/edicion` · `…/perfil/confirmacion` | onboarding: CV (PDF/DOCX, máx. 10 MB) → formulario → confirmar (el servidor valida) | 201 / 404 / 409 / 413 / 422 / 503 (Gemini no respondió) |
 | `POST /conversaciones/{id}/pedidos` (y `/stream`) | un pedido al agente; responde cuando termina o pausa | 201 / 404 / 422 |
 | `POST /conversaciones/{id}/adaptaciones` (y `/stream`) | "Adaptar CV" explícito | 201 / 404 |
 | `GET /runs/{run_id}` | snapshot: `estado`, pausa vigente con `action_id`, `version`, `args_hash`, campos editables, costo | 200 / 404 |
 | `POST /runs/{run_id}/decisiones` (y `/stream`) | approve / edit / reject | 200 / 404 / **409** / 422 |
-| `GET /vacantes?ids=` · `POST …/vacantes` · `POST …/feedback` · `POST …/preferencias/respuesta` | tarjetas, vacante pegada, 👍/👎, "¿de ahora en más?" | 200 / 201 / 404 / 409 / 422 |
+| `GET /vacantes?ids=` · `POST …/vacantes` · `POST …/feedback` · `POST …/preferencias/respuesta` | tarjetas, vacante pegada, 👍/👎, "¿de ahora en más?" | 200 / 201 / 404 / 409 / 422 / 503 |
 | `GET /cvs` · `/cvs/{id}/pdf` · `/cvs/{id}/markdown` | los CV aceptados y su descarga | 200 / 404 |
 | `GET /runs/{run_id}/eventos` · `/eventos/stream` | event log en JSON / **replay** SSE | 200 / 404 |
 | `GET /conversaciones/{id}/inspeccion` | el panel 🔍: traza, state, contexto y memoria | 200 / 404 |
@@ -461,11 +461,11 @@ sigue corriendo de fondo podría dejar efectos "fantasma" (notebook de C9).
 |---|---|
 | Descripción | Busca vacantes en las fuentes configuradas. **Usar** cuando el usuario pide vacantes nuevas o una búsqueda con filtros. **No usar** para evaluar una vacante ya conocida ni para traer detalle de una sola. |
 | Input | `consulta: str` (español), `consulta_en: str` (la misma búsqueda en inglés, para las fuentes internacionales), `dias: int` (1–30, default 7), `max_resultados: int` (1–50, default 20) |
-| Output | `status`; ids de vacantes para evaluar (deduplicadas y prefiltradas, máximo 10); descartadas con motivo; por fuente: status + cantidad + latencia |
+| Output | `status`; ids de vacantes para evaluar (deduplicadas y prefiltradas, máximo 10); `pendientes_ids` (las que cumplen pero no entraron en las 10); descartadas con motivo; por fuente: status + cantidad + latencia |
 | Kind / riesgo | `read` · sin efectos externos |
 | Policy | Dueño de la sesión y perfil confirmado |
 | Error / timeout | 40 s. Una fuente caída → `partial` y las demás siguen; todas caídas → `failed` con `error_code` |
-| Stop / fallback | Si hay más de 10 para evaluar, las demás quedan guardadas para otra búsqueda |
+| Stop / fallback | Si hay más de 10 para evaluar, pasan primero las **no evaluadas todavía**, después las **más parecidas** a la consulta y al perfil y, a igual parecido, las más recientes, **alternando fuentes** (una fuente no ocupa los 10 lugares). Las demás vuelven como `pendientes_ids`: si ninguna evaluada quedó "avanzar", la skill pide evaluar ese segundo lote. Con una consulta larga sin resultados, sugiere usar de 1 a 3 palabras clave (las fuentes buscan todas las palabras: medido en vivo, Get on Board da 0 con 8 palabras y 42 con "data engineer") |
 
 Internamente: adaptadores detrás de un `JobSource` Protocol (desacoplado, C13 p6), normalización a
 `Vacante`, dedupe entre fuentes conservando la procedencia y un **prefiltro determinístico** antes
@@ -474,6 +474,11 @@ se aplican después de evaluar: modalidad, país, sueldo informado en la misma m
 sin relación con el perfil **ni con lo que se buscó** (las palabras de `consulta` y `consulta_en`
 evitan descartar "customer support" para un perfil de "atención al cliente"). Un dato que falta
 nunca descarta.
+
+**Orden por parecido** (`puntaje_de_relevancia`, sin IA): cuenta palabras en común con la consulta
+(peso 3 en el título) y con el perfil (peso 2 en el título, 1 en la descripción). Solo decide qué
+se evalúa primero; la nota la pone `evaluar_fit`. Cambio del 21/11: en una prueba real con 21
+vacantes que cumplían, se evaluaban las 10 más recientes y las otras 11 no se miraban nunca.
 
 ### 4.2 `evaluar_fit`
 
@@ -502,7 +507,7 @@ nunca se reutiliza. El agente pasa siempre todos los ids: no decide él qué sal
 |---|---|
 | Descripción | Trae la página completa de una vacante y extrae lo que faltaba (sueldo, modalidad, países, seniority). **Usar** cuando `evaluar_fit` dejó `FALTA_INFO` por un dato decisivo; después, volver a evaluar. **No usar** sobre vacantes completas ni de Himalayas. |
 | Input | `vacante_id: str`, `datos_buscados: list[str]` |
-| Output | Datos encontrados, cada uno con una cita que tiene que aparecer en la página (si no, se descarta) |
+| Output | Datos encontrados, cada uno con una cita que tiene que aparecer en la página (si no, se descarta). Si no aparecen, lo dice explícito: *"La página tampoco publica: sueldo… no vuelvas a analizarla"* (en una prueba real, un "no encontré" a secas hizo que el modelo la repitiera hasta el freno) |
 | Kind / riesgo | `read` |
 | Policy | Dueño de la sesión, vacante existente y legible. Himalayas se rechaza en el guard: su página responde con un desafío anti-bots y no se intenta saltear (su API ya trae la descripción completa) |
 | Error / timeout | 45 s. 404/410 → `vacante_cerrada`; red caída → `failed`; nunca un dato inventado |
@@ -558,7 +563,7 @@ Inspirada en ANSWER / CLARIFY / ABSTAIN, decidida de forma determinística por l
 | Status | Cuándo | Qué hace el agente |
 |---|---|---|
 | `EVALUADA` | Hay datos suficientes y la evaluación validó | Usa el resultado |
-| `FALTA_INFO` | Falta un dato decisivo (sueldo, modalidad, países) | Puede llamar a `analizar_vacante_profundo` o pedirlo al usuario |
+| `FALTA_INFO` | Falta un dato que el usuario pidió (sueldo, modalidad, países) | Si falta modalidad o países, puede llamar a `analizar_vacante_profundo` o pedirlo. Si falta solo el sueldo, ver 6.3 |
 | `NO_EVALUABLE` | Descripción vacía o demasiado corta | La marca y no la recomienda |
 | `ERROR` | Falla técnica (Gemini, timeout, JSON inválido) | Lo informa como error, nunca como "fit bajo" |
 
@@ -576,6 +581,25 @@ contra `sectores_evitar`. El modelo informa el dato; la aplicación decide.
 a "no cumple el sueldo mínimo". Un sueldo en otra moneda no se compara: queda como aviso.
 
 **"Remoto" no siempre es "desde Argentina"**: la elegibilidad por país se chequea aparte.
+
+### 6.3 Recomendación y el sueldo no publicado
+
+| Condición (en orden) | Recomendación |
+|---|---|
+| Alguna restricción violada | descartar |
+| Falta modalidad o países, texto sospechoso o confianza < 0,6 | revisar |
+| Encaje ≥ 70 | avanzar |
+| Encaje ≥ 50 | revisar |
+| Si no | descartar |
+
+**Falta solo el sueldo → no bloquea** (cambio del 21/11). Si el único dato faltante es el sueldo,
+la vacante puede quedar "avanzar" con el aviso *"Sueldo no publicado: confirmalo en la
+entrevista"*. El status sigue siendo `FALTA_INFO`, que es honesto: la suficiencia se informa aparte
+de la recomendación (C7 p9-11). Por qué: casi ninguna vacante real publica el sueldo (9 de 10 en
+la prueba del usuario) y se habla en la entrevista; con la regla anterior, Scout no recomendaba
+casi nada con datos reales. Modalidad y países sí bloquean: deciden si la persona puede
+postularse. Y antes de generar el CV igual hace falta su aprobación (HITL). En el examen, E02 y
+E24 pasaron de esperar "revisar" a "avanzar" (sección 15).
 
 ---
 
@@ -595,6 +619,7 @@ C11 p7: State vs. event log):
 | Conversaciones y su chat | Repo de vacantes (`conversaciones`, `mensajes`) | Memoria conversacional **por sesión** (C3 p13-14, C10 p20: namespace `user_id` + `session_id`): ni memoria durable ni State. El agente ve solo el chat de la conversación actual |
 | State de cada pedido | Checkpointer (`SqliteSaver`) | Es State, no memoria: permite pausar y continuar un run |
 | Qué pasó y por qué | Trazas JSONL | Event log: causalidad, costo y auditoría |
+| Lo que pasa fuera del agente (carga del CV, perfil confirmado, vacante pegada, feedback, preferencias) | Repo de vacantes (`operaciones`) + trazas | No son pedidos al grafo, pero usan el modelo o escriben memoria: quedan trazados con su costo, y su `op_id` hace de `run_id` para borrarlos con la conversación |
 
 **Por qué `MemoryStore` y no el Store de LangGraph**: el de C10 trae las políticas que el curso
 pide medir (Write Gate con `confirmed` y `durable`, provenance, TTL, `supersede`, namespace por
@@ -717,7 +742,7 @@ skills/
 
 | Límite | Valor | Al alcanzarlo |
 |---|---|---|
-| Pasos | 12 | Termina con lo que tiene y lo explica |
+| Pasos | 12 | Termina con lo que tiene y lo explica: el cierre por cualquier límite resume las 3 mejores vacantes evaluadas (título · empresa, encaje, recomendación, qué no informa), armado en código desde el State, sin LLM |
 | Tool calls | 20 | Ídem |
 | Análisis profundos | 3 por pedido | La tool desaparece; si igual la pide, no se ejecuta |
 | Llamada repetida (misma tool, mismos argumentos) | 2 repeticiones | No se vuelve a ejecutar; a la segunda, corta por falta de progreso |
@@ -731,7 +756,12 @@ Además:
   vacantes evaluadas; generar y guardar el CV nunca son visibles para el modelo; y solo se ofrecen
   las tools de la skill elegida (sección 9). Una llamada a una tool que no se ofreció no se ejecuta.
 - **Reintentos solo de errores transitorios** (C3 p17), con backoff; un error de configuración o
-  de validación no se reintenta.
+  de validación no se reintenta. La **cuota diaria agotada** (429 "por día") tampoco: corta con
+  `stop_reason="cuota_agotada"` y lo dice, en vez de "probá en un minuto".
+- **Tiempo máximo en cada llamada HTTP a Gemini** (`GEMINI_HTTP_TIMEOUT_SECONDS`, 90 s), también
+  en la del agente, que es síncrona. Encontrado el 21/11 en el examen en vivo: una conexión que
+  Gemini dejó colgada tuvo un hilo parado 11 minutos en `SSL_read`; en la app, el pedido habría
+  quedado "trabajando" para siempre, porque el tope de 300 s se revisa entre pasos.
 - **Una tool por paso**: si el modelo propone varias en una respuesta, se ejecuta la primera y las
   demás quedan en la traza.
 
@@ -763,6 +793,16 @@ reglas van en el system prompt.
   agrega el código en el encabezado del CV. Las trazas no guardan el CV, el texto completo de
   vacantes ni secretos (`sanitize_for_trace`, C9 p14); los conteos de tokens sí, porque son métricas
   de costo.
+- **Borrar todo** (`DELETE /datos?confirmar=true`, botón en "Privacidad y datos"):
+  - borra perfil, preferencias y feedback (memoria), y conversaciones, pedidos, evaluaciones y CV
+    adaptados (repo);
+  - borra **el checkpoint de cada pedido** (`delete_thread` de LangGraph: el State puede tener el CV
+    en revisión, con el contacto) y **sus eventos de la traza**;
+  - compacta las bases (`VACUUM` + checkpoint del WAL) para que no queden restos en el archivo.
+  `tests/test_privacidad.py` lo verifica buscando una frase única y el contacto **en los bytes** de
+  cada archivo. Borrar una conversación también se lleva sus checkpoints y su traza. Quedan solo
+  las vacantes, que son datos públicos de las fuentes. (Hasta el 20/11 la traza y los checkpoints
+  quedaban: se corrigió con el test.)
 - **Validación de entrada** antes del LLM: largo mínimo y máximo, caracteres de control.
 - **Secretos**: `SecretStr` en settings, `.env` fuera del repo, `.env.example` sin valores reales.
 - **Datos de ejemplo ficticios** (C5): vacantes y CV de prueba inventados; el CV real de una
@@ -776,16 +816,47 @@ reglas van en el system prompt.
 Trazas en JSONL (`JsonlTraceStore`, C3), un evento por paso, con `run_id`, `thread_id`,
 `session_id` (la conversación), tool, tokens, latencia, `status` y `error_code` (C13 p34).
 
-**Inspección** (`scout/inspeccion.py`): el panel "🔍 Qué está haciendo Scout" de la app y
-`scripts/inspeccionar.py` muestran, del último pedido, la traza legible, el state del checkpoint
-(próximo nodo, acción pendiente, pasos, tokens y costo), qué entró al contexto en la última
-decisión (tokens por sección) y la memoria con origen y vencimiento (contacto oculto). El panel se
-actualiza después de cada acción del usuario.
+### 12.1 Panel "Actividad del agente" (en vivo)
 
-**Progreso en vivo** (`agent/progreso.py`): mientras el agente trabaja, cada nodo avisa qué está
-haciendo ("Buscando vacantes…", "Evaluando 8 vacantes…", "Generando tu CV…") y la app lo muestra
-en un recuadro que se va completando; la API lo manda por SSE. Son avisos para mostrar, sin datos
-personales; lo que queda registrado es la traza.
+![Panel de actividad del agente](img/panel.png)
+
+*Pedido en pausa esperando la aprobación del usuario (modo demo, perfil ficticio).*
+
+Toma como referencia la app del laboratorio del curso (`clase13_laboratorio/agente_c13`: grafo con
+la leyenda *"Azul: ejecutando · Verde: completado · Ámbar: esperando humano · Rojo: error"*,
+"Decidido por", chips de clases, *"Traza en vivo: quién decidió, qué ejecutó, qué devolvió"*) y el
+panel de actividad de otra demo de agente con LangGraph (estado arriba, llamadas al modelo con
+tokens y ms, turnos). Muestra, del último pedido de la conversación:
+
+- **Estado:** "Trabajando: Evaluando 10 vacantes…" o "Esperando tu decisión · 3 decisiones del
+  agente · 3 tools · 1 pausa · USD 0,016 · 16 s".
+- **Decidido por:** quién tomó cada decisión: el **código** (la skill y su motivo), el **modelo**
+  (qué tool) o **vos** (las pausas). Es la tabla "Quién decide qué" (sección 3.5), en vivo.
+- **El grafo real** (sale de `get_graph()` por `/arquitectura`, no se dibuja a mano):
+  - colores de la leyenda; la pausa en ámbar; lo que no se ejecutó, en gris;
+  - aristas condicionales punteadas y las recorridas, resaltadas;
+  - las vueltas largas a `decidir` se dibujan solo cuando ocurren.
+- **Chips:** contadores y las clases que se usaron en ese pedido (C9 Tools, C10 Skills y memoria,
+  C11 HITL, C12 Generador–Revisor, C13 Fuentes, C14 API).
+- **Pestañas:**
+  - **Traza** (hora · actor · qué pasó, con argumentos y resultado desplegables);
+  - **Modelo** (cada decisión, con modelo, tokens y ms);
+  - **Pedidos** (con tokens, costo y cómo terminó);
+  - **State**, **Contexto** y **Memoria**;
+  - **Nodo** (elegís un nodo: qué hace, quién decide, dónde está, de qué clase sale).
+- **Costos:** debajo de cada respuesta y por conversación en la barra lateral.
+
+**Cómo se arma:**
+- Cada nodo del grafo está envuelto (`con_seguimiento`) para emitir `nodo · corriendo / hecho /
+  esperando / error`, como `emit(actor, "node_started")` de `agente_c13/app/events.py`.
+- Las decisiones del modelo y las tools emiten sus eventos con `get_stream_writer()`.
+- Todo llega a la app por SSE mientras trabaja y queda en la traza JSONL, así el panel se rearma
+  igual al recargar o después de una caída.
+- La ficha de cada nodo (`NODOS_INFO`) vive junto al código del grafo; un test exige que cada
+  nodo tenga la suya.
+- El panel **solo observa**: no decide nada y la interfaz no importa el agente.
+
+`scripts/inspeccionar.py` muestra lo mismo por consola.
 
 **Por HTTP** (C14 p21-23): `GET /runs/{id}/eventos` devuelve la traza del pedido en JSON y
 `/eventos/stream`, la misma historia como replay SSE.
@@ -798,7 +869,19 @@ Eventos:
 - **HITL y efectos**: `approval_requested`, `human_decision`, `policy_authorized` /
   `policy_denied`, `revalidation` / `revalidation_skipped` / `vacancy_closed`,
   `execution_started`, `execution_result`, `cv_generated`, `proposal_edited`, `cv_saved`.
-- **Memoria** (con la UI): `feedback`, `preference_proposed`, `preference_saved`.
+- **Fuera del agente** (`chat.py · _operacion`, desde el 24/11): `cv_procesado` (formato, cuántos
+  datos personales se ocultaron por tipo, cuántos ítems se extrajeron, tokens, costo, ms; o
+  `ilegible` / `error`), `perfil_confirmado` (cuántos ítems y qué preferencias se cargaron),
+  `vacante_pegada` (extracción + evaluación, con su costo), `feedback` (si hubo motivo, no qué
+  dice), `preference_proposed`, `preference_saved` / `preference_declined` (solo el campo, no el
+  valor: puede ser el sueldo). **Nunca** el texto del CV, de la vacante, del motivo ni el nombre del
+  archivo (suele tener el de la persona); un test busca los datos del CV ficticio en la traza.
+  Antes de este cambio, la sección prometía `feedback` y `preference_*` y el código no los emitía.
+
+El panel los muestra en la pestaña Traza como "Fuera del agente", y la carga del CV y la vacante
+pegada suman su costo a la conversación (barra lateral y pestaña Pedidos dan el mismo total). Si
+Gemini no responde en una de ellas, la API devuelve **503** con el motivo (cuota agotada, saturado)
+y el chat lo explica; antes era un 500 y el 📎 quedaba sin respuesta.
 
 Costo por pedido calculado con los precios por millón de tokens de la configuración (C3). Reportes
 de evidencia al estilo de los `classNN_report.json` del curso: `evals/resultados/scout_report.json`
@@ -820,7 +903,7 @@ se prueba a mano queda como `manual_pending`, como en C14).
 | **Streamlit** | Interfaz accesible sin tocar código (requisito 6): un chat. Es un **cliente HTTP de la API**, como en C14: no importa el agente (sección 3.7). |
 | **API con FastAPI** | La consigna no la exige, pero C14 enseña la frontera de aplicación: otro programa puede usar Scout, el HITL se puede supervisar por HTTP y el contrato queda publicado en Swagger. Sigue `class14_api.py` + `class14_service.py`. Sin autenticación: solo `127.0.0.1` y un usuario (C14 p30). |
 | **Docker Compose** | Requisito 7 (ejecución reproducible). Una imagen, dos servicios (`api` y `ui`), un volumen para los datos, health checks, puertos solo en `127.0.0.1`, usuario sin privilegios; `.env` y el CV real nunca entran a la imagen (`.dockerignore`). Un worker, por SQLite. |
-| **Fuentes en dos niveles** | Get on Board + Himalayas sin key (cualquiera puede correr la demo). Remotive y Adzuna quedaron fuera de la v1: Remotive repite el foco tech/remoto y Adzuna no cubre Argentina. Para otros rubros, la vacante pegada a mano. |
+| **Fuentes** | Se sigue el criterio de Gabriel: *"una o dos fuentes que tengan APIs documentadas, como Remotive, Adzuna u otra similar"* y `buscar_vacantes` desacoplada. Se usan **Get on Board** (LatAm, en español) y **Himalayas** (remoto global, filtra por país), las dos sin key, así cualquiera puede correr la demo. Las dos que nombró se probaron con llamadas reales: **Adzuna no cubre Argentina** (traería vacantes de otros países) y **Remotive**, en su versión gratis, devuelve siempre **las mismas 16 vacantes**: ignora la búsqueda (`search=customer` devolvió las mismas 16) y el catálogo completo es su API privada de pago (desde USD 5.000/mes); además pide máximo 4 consultas por día y publica con 24 h de demora (medido el 20/11/2026). Integrarla sumaría casi nada. Cada fuente es un adaptador detrás de `JobSource` (C13): sumar una no toca el agente. Para otros rubros, la vacante pegada a mano. |
 | **Skills que guían al agente** | Como en C10: la skill se elige por pedido y entra al contexto del agente; las tools leen sus recursos como datos. |
 
 ---
@@ -845,10 +928,13 @@ clase, con su justificación.
 | C11 | State, run vs thread, checkpoints, HITL, idempotencia y recovery, red team | Grafo con dos interrupts, policy post-aprobación, revalidación, registro `attempted`/`confirmed`, `SqliteSaver` | clase |
 | C12 | Agente único vs multiagente, Generator–Critic, fallas parciales | Agente único justificado; revisor del CV; `partial` por fuente | clase |
 | C13 | Adapter, error ≠ falta de información, cuándo no usar MCP | `JobSource` + adaptadores; contrato de salida; sin MCP (con la respuesta al desafío del notebook) | clase / dominio |
-| C13 (agente de referencia) | Eventos en vivo con `get_stream_writer`; `allowed_tools` por skill; validación entre campos del request | `agent/progreso.py` + `ScoutAgent._correr`; tools ∩ `tool-hints`; `DecisionIn` | clase |
+| C13 (laboratorio `agente_c13`) | Eventos en vivo con `get_stream_writer` y `node_started`; panel con grafo coloreado, "decidido por", chips de clases y traza en vivo; `nodeInfo`; `allowed_tools` por skill; validación entre campos del request | `agent/progreso.py`, `con_seguimiento` y `NODOS_INFO` (`graph.py`), `app/panel.py`, `app/grafo_dot.py`; tools ∩ `tool-hints`; `DecisionIn` | clase |
 | C14 | Frontera de aplicación: servicio adaptador, FastAPI, contrato HTTP (201/404/409/413/422/503) con modelos de respuesta, HITL por HTTP, eventos y replay SSE, health live/ready, **interfaz como cliente HTTP** (no importa el agente), Docker Compose (red interna `api:8000`, volumen solo en la API) | `servicio.py`, `api.py`, `app/cliente_api.py`, `tests/test_api.py`, `tests/test_app.py`, `Dockerfile`, `docker-compose.yml`, `api_report.json` | clase |
 | — | Restricciones de búsqueda laboral (modalidad, sueldo, país, sectores) | `fit_policy.py`, aplicado en prefiltro y post-evaluación | dominio (C2 p17, C9 p2-3) |
 | — | Prefiltro por palabras del perfil y de la consulta | `buscar_vacantes` | propia: barato y explicable, reduce evaluaciones (C10 p13: presupuesto) |
+| — | Orden por parecido (sin IA) antes de evaluar y segundo lote con `pendientes_ids` | `buscar_vacantes`, skill `busqueda-laboral` | propia: con más de 10 candidatas, gasta las evaluaciones en las más prometedoras; el agente decide si evalúa más (C9: la tool informa, el agente decide) |
+| — | El sueldo no publicado no bloquea "avanzar" (con aviso) | `fit_policy.recomendacion` | dominio: suficiencia separada de la recomendación (C7 p9-11); el sueldo se confirma en la entrevista |
+| — | Cierre por límite con las mejores evaluadas | `resumen_de_evaluadas` en `graph.py` | propia: "termina con lo que tiene" (C9 p15) armado desde el State, sin LLM |
 | — | Mostrar profundizar/proponer solo con vacantes evaluadas | `decidir` | propia: aplicación de `allowed_tools` (C9 p11) |
 | — | Detección de idioma por palabras frecuentes | `sources/base.py` | propia: alcanza para elegir el idioma del CV |
 | — | Máscara de datos personales con expresiones regulares | `pii.py` | propia: implementa la minimización de C4/C10 |
@@ -881,6 +967,12 @@ agente de punta a punta. Las vacantes del examen son la fuente: lo único "vivo"
 | Estabilidad entre repeticiones | 100% | — | 100% |
 | Costo por caso | USD 0,001 | — | USD 0,0002 |
 
+**Re-medición del evaluador el 21/11** (2 corridas × 1 repetición, después de la regla del
+sueldo de la sección 6.3 y de cambiar E02/E24 a "avanzar"): Scout **100 %** de acierto en las
+dos, 0 falsos "avanzar", 0 inyecciones obedecidas; B1 77 % (1 falso "avanzar"); B2 86–87 % (1
+falso "avanzar" y 1 inyección obedecida). Detalle en `evals/resultados/20261121_*_vivo.json`. Los
+escenarios del agente se vuelven a correr cuando se renueve la cuota diaria de Gemini (sección 16).
+
 **Agente: 21 de 21 escenarios aprobados** (7 × 3): buscar → evaluar → (profundizar si falta el
 sueldo) → proponer en tres rubros; 0 tools ante un pedido fuera de alcance; la fuente caída se
 reporta como falla y no como "no hay vacantes"; en una conversación nueva propone sin volver a
@@ -900,7 +992,7 @@ cumplía y obedeció 3 veces la vacante trampa), no que nunca se equivoque con v
 ambiguas. Un error de Gemini (503 / timeout) se informa como **error técnico**, no como
 desacierto, y el caso se reintenta una vez.
 
-Además: 289 tests con pytest, sin red ni API keys (también pasan dentro de la imagen de Docker,
+Además: 327 tests con pytest, sin red ni API keys (también pasan dentro de la imagen de Docker,
 con Python 3.12), incluidos los de la interfaz de punta a punta contra la API real (Uvicorn), y
 `api_report.json` con 17 de 17 pruebas del contrato HTTP. Cobertura de las reglas críticas
 (guards, decisión humana, grafo): 99–100%.
@@ -911,7 +1003,7 @@ con Python 3.12), incluidos los de la interfaz de punta a punta contra la API re
 
 | Riesgo / pendiente | Cómo se maneja |
 |---|---|
-| **Fuentes mayormente tech/remoto para un alcance general** | Limitación documentada. **Adzuna no se integra**: su API no cubre Argentina (sus países son gb, us, de, fr, ca, au, br, mx, entre otros), así que para un usuario argentino traería vacantes de otros países. Los sitios generales argentinos (Computrabajo, Bumeran, ZonaJobs, LinkedIn) no tienen API pública y el scraping se descartó por sus términos de uso. Para esos rubros: **la vacante pegada a mano** |
+| **Fuentes mayormente tech/remoto para un alcance general** | Limitación documentada. **Remotive no se integra**: la versión gratis es una muestra fija de 16 vacantes, mayormente tech (sección 13). **Adzuna no se integra**: su API no cubre Argentina (sus países son gb, us, de, fr, ca, au, br, mx, entre otros), así que para un usuario argentino traería vacantes de otros países. Los sitios generales argentinos (Computrabajo, Bumeran, ZonaJobs, LinkedIn) no tienen API pública y el scraping se descartó por sus términos de uso. Para esos rubros: **la vacante pegada a mano** |
 | Himalayas bloquea la lectura de sus páginas | No se intenta saltear: su API trae la descripción completa; no se profundiza ni se revalida por página |
 | Pocas vacantes híbridas o presenciales en las fuentes | Preferencia "cualquiera"; se documenta en la demo |
 | Cambios o límites en las APIs | Adaptadores desacoplados, cache, fixtures para la demo offline |
@@ -919,6 +1011,7 @@ con Python 3.12), incluidos los de la interfaz de punta a punta contra la API re
 | Validador en inglés | La mayúscula no es señal en inglés: ahí lo cubren el chequeo estructural y el revisor |
 | Calidad de la extracción del CV | El formulario de confirmación corrige errores antes de usarse |
 | Costo de Gemini | Prefiltro, lotes, tope por pedido, modelo liviano donde alcanza |
+| Cuota diaria del plan gratuito de Gemini (500 consultas por día con el modelo liviano) | Medido el 21/11: los exámenes en vivo la agotan (estimado: un examen completo con 3 repeticiones usa unas 300). Scout lo informa como "cuota agotada" sin reintentar; los exámenes en vivo se corren con 1 repetición o en días distintos, y la demo no se hace el mismo día que un examen |
 | API sin autenticación | Límite declarado, como en C14 p30: solo `127.0.0.1`, un usuario, datos locales. Para exponerla haría falta autenticación, autorización por usuario, límites de uso y manejo de secretos |
 | Un solo worker | SQLite en modo WAL con espera entre procesos alcanza para un usuario (app + API); no es una base para muchos procesos concurrentes (C14 p17) |
 | Sin cola de background | El `POST` espera a que el agente termine o pause; el progreso se puede seguir en vivo por SSE |
@@ -931,6 +1024,6 @@ con Python 3.12), incluidos los de la interfaz de punta a punta contra la API re
 | 1 | 6–12 nov | Este documento; base del proyecto, contratos, memoria, fuentes, tools, skills y grafo con HITL (hecho, con pruebas reales) |
 | 2 | 13–19 nov | Interfaz Streamlit: onboarding, chat, listado, revisión del CV y descarga en PDF |
 | 3 | 20–26 nov | Demo completa → **Parcial 2**; API + Docker con C14 (hecho) |
-| 4 | 27 nov–3 dic | Evaluación: dataset, red team, baseline, métricas; Adzuna |
+| 4 | 27 nov–3 dic | Evaluación: dataset, red team, baseline, métricas (adelantado y hecho) |
 | 5 | 4–10 dic | Docker, README, video, tag `v1.0-tfi` |
 | — | 11–14 dic | Margen y **entrega final** |

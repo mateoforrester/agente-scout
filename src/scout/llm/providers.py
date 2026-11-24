@@ -16,6 +16,7 @@ from typing import Callable, Protocol
 from pydantic import BaseModel
 
 from .errors import (
+    CuotaAgotadaError,
     InvalidProviderResponseError,
     InvalidRequestError,
     ProviderConfigurationError,
@@ -164,10 +165,22 @@ class FakeProvider:
         return self._result(self._answer(prompt), prompt, started)
 
 
+def opciones_http(timeout_s: float):
+    """Tiempo máximo por llamada HTTP a Gemini (el SDK lo recibe en milisegundos).
+
+    Sin esto, una conexión que Gemini deja colgada bloquea para siempre: el límite de tiempo del
+    pedido se revisa entre pasos, no durante una llamada. Visto el 21/11 en el examen en vivo
+    (un hilo parado en `SSL_read` durante 11 minutos, C3 p17: toda llamada externa con timeout).
+    """
+    from google.genai import types
+
+    return types.HttpOptions(timeout=int(timeout_s * 1000))
+
+
 class GeminiProvider:
     """Adaptador del Google Gen AI SDK al contrato `LLMProvider`."""
 
-    def __init__(self, api_key: str | None, model: str):
+    def __init__(self, api_key: str | None, model: str, *, http_timeout_s: float = 90.0):
         """Crea el cliente de Gemini.
 
         Raises:
@@ -179,7 +192,8 @@ class GeminiProvider:
 
         self.model = model
         self._api_key = api_key
-        self.client = genai.Client(api_key=api_key)
+        self._http = opciones_http(http_timeout_s)
+        self.client = genai.Client(api_key=api_key, http_options=self._http)
         # El cliente async queda atado al event loop donde se usó por primera vez. Scout
         # corre cada lote con su propio `asyncio.run` (evaluar_fit, adaptar_cv…), así que se
         # crea uno por loop: reusar el de un loop ya cerrado falla con "Event loop is closed".
@@ -193,7 +207,7 @@ class GeminiProvider:
 
         loop = asyncio.get_running_loop()
         if self._aio_client is None or self._aio_loop is not loop:
-            self._aio_client = genai.Client(api_key=self._api_key).aio
+            self._aio_client = genai.Client(api_key=self._api_key, http_options=self._http).aio
             self._aio_loop = loop
         return self._aio_client
 
@@ -207,6 +221,8 @@ class GeminiProvider:
     def _map_exception(exc: Exception) -> Exception:
         """Traduce errores del SDK a la jerarquía propia (qué se reintenta y qué no)."""
         text = str(exc).lower()
+        if ("429" in text or "resource_exhausted" in text) and ("per day" in text or "perday" in text):
+            return CuotaAgotadaError(str(exc))
         if "429" in text or "rate limit" in text or "resource exhausted" in text:
             return RateLimitError(str(exc))
         if "timeout" in text or "timed out" in text:
@@ -327,5 +343,5 @@ def build_provider(settings, model: str | None = None) -> LLMProvider:
     """
     model = model or settings.default_model
     if settings.use_real_gemini:
-        return GeminiProvider(settings.api_key_value(), model)
+        return GeminiProvider(settings.api_key_value(), model, http_timeout_s=settings.gemini_http_timeout_seconds)
     return FakeProvider(model=f"fake:{model}")

@@ -13,6 +13,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY src/ /app/src/
 COPY skills/ /app/skills/
 COPY app/ /app/app/
+COPY .streamlit/ /app/.streamlit/
 COPY data/fixtures/ /app/data/fixtures/
 
 # Los datos de runtime (memoria, checkpoints, trazas) van a /app/runtime, que Compose monta

@@ -499,6 +499,30 @@ def test_gemini_saturado_mensaje_claro(tmp_path):
     assert "mucha demanda" in respuesta.respuesta and "no es un problema tuyo" in respuesta.respuesta
 
 
+# Cuota diaria agotada (429 "per day"): no se reintenta y se dice qué pasa, no "probá en un minuto".
+def test_cuota_diaria_agotada_mensaje_claro(tmp_path):
+    from scout.llm.errors import CuotaAgotadaError, RateLimitError
+    from scout.llm.providers import GeminiProvider
+
+    diario = Exception("429 RESOURCE_EXHAUSTED. Generate content requests per day limit exceeded on Free Tier")
+    por_minuto = Exception("429 RESOURCE_EXHAUSTED. requests per minute")
+    assert isinstance(GeminiProvider._map_exception(diario), CuotaAgotadaError)
+    assert isinstance(GeminiProvider._map_exception(por_minuto), RateLimitError)  # este sí se reintenta
+
+    class DeciderSinCuota:
+        def decide(self, vista):
+            raise GeminiProvider._map_exception(diario)
+
+    config = ScoutSettings(scout_data_dir=tmp_path, scout_offline=True)
+    agente = ScoutAgent(config, "user-1", provider=FakeProvider(responses=[llm_falso]), decider=DeciderSinCuota(),
+                        sources=[FixtureSource()], fetcher=FixtureDetalleFetcher())
+    agente.memory.guardar_perfil(PERFIL)
+    agente.memory.guardar_preferencias(PREFS)
+    respuesta = agente.pedir("hola")
+    assert respuesta.stop_reason == "cuota_agotada"
+    assert "cuota diaria" in respuesta.respuesta and "un minuto" not in respuesta.respuesta
+
+
 # Por iniciativa propia (mientras busca), el agente solo propone vacantes recomendadas: si la
 # evaluación quedó en "revisar", la propuesta se bloquea en código aunque el modelo la intente.
 # (Si el usuario la pide, se respeta: `test_segundo_pedido_propone_sin_buscar`.)
@@ -522,3 +546,35 @@ def test_por_su_cuenta_no_propone_una_revisar(tmp_path):
                      if e["event"] == "observation" and e["payload"]["tool"] == "proponer_adaptar_cv")
     assert propuesta["payload"]["ok"] is False
     assert propuesta["payload"]["metadata"]["authorized"] is False
+
+
+# Si un pedido corta por un límite después de evaluar, el cierre resume las mejores en vez de
+# un "me trabé" genérico (prueba real del 21/11: 10 evaluadas y una al 90 %, sin mostrarlas).
+def test_corte_por_limite_resume_lo_evaluado(tmp_path):
+    buscar = AgentDecision(action="tool", tool_name="buscar_vacantes", arguments={"consulta": "python"})
+    evaluar = AgentDecision(action="tool", tool_name="evaluar_fit", arguments={"vacante_ids": ["fixture:001", "fixture:002"]})
+    agente, _ = _agente(tmp_path, pasos=[buscar] + [evaluar] * 4)
+    respuesta = agente.pedir("buscame vacantes de backend python")
+
+    assert respuesta.stop_reason == "sin_progreso"
+    assert "Lo mejor que evalué" in respuesta.respuesta and "encaje" in respuesta.respuesta
+    assert "fixture:" not in respuesta.respuesta  # nombra por título y empresa
+
+
+def test_resumen_de_evaluadas_ordena_y_filtra():
+    from types import SimpleNamespace
+
+    from scout.agent.graph import resumen_de_evaluadas
+
+    obs = [{"tool": "evaluar_fit", "metadata": {"resultados": [
+        {"vacante_id": "a", "status": "EVALUADA", "fit": 90, "recomendacion": "revisar", "falta_info": []},
+        {"vacante_id": "b", "status": "FALTA_INFO", "fit": 75, "recomendacion": "avanzar", "falta_info": ["sueldo"]},
+        {"vacante_id": "c", "status": "EVALUADA", "fit": 20, "recomendacion": "descartar", "falta_info": []},
+        {"vacante_id": "d", "status": "ERROR", "fit": None, "recomendacion": "revisar", "falta_info": []},
+    ]}}]
+    vacantes = {v: SimpleNamespace(titulo=f"Puesto {v}", empresa="Ficticia") for v in "abcd"}
+    texto = resumen_de_evaluadas(obs, vacantes.get)
+    assert texto.index("Puesto b") < texto.index("Puesto a")  # avanzar antes que revisar
+    assert "no informa: sueldo" in texto and "Puesto c" not in texto and "Puesto d" not in texto
+    assert "adapte el CV" in texto
+    assert resumen_de_evaluadas([], vacantes.get) is None

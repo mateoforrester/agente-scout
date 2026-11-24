@@ -61,15 +61,21 @@ class VacanteManualError(ValueError):
     """El texto pegado no alcanza para registrar una vacante."""
 
 
-async def extraer_vacante(
-    provider: LLMProvider, texto: str, *, url: str | None = None, timeout_seconds: float = 30.0,
-    max_retries: int = 2, retry_base_delay_seconds: float = 0.25,
-) -> Vacante:
+async def extraer_vacante(provider: LLMProvider, texto: str, **kwargs) -> Vacante:
     """Convierte el texto pegado en una `Vacante` con fuente `manual`.
 
     Raises:
         VacanteManualError: Si el texto es demasiado corto para ser una vacante.
     """
+    vacante, _, _ = await extraer_vacante_con_uso(provider, texto, **kwargs)
+    return vacante
+
+
+async def extraer_vacante_con_uso(
+    provider: LLMProvider, texto: str, *, url: str | None = None, timeout_seconds: float = 30.0,
+    max_retries: int = 2, retry_base_delay_seconds: float = 0.25,
+) -> tuple[Vacante, int, int]:
+    """Como `extraer_vacante`, y además devuelve los tokens de entrada y salida (para su costo y su traza)."""
     texto = limpiar_texto(texto, max_chars=15000)
     if len(texto) < MIN_CARACTERES:
         raise VacanteManualError("El texto es muy corto: pegá la descripción completa de la vacante.")
@@ -88,7 +94,7 @@ async def extraer_vacante(
     sueldo_min, sueldo_max = (datos.sueldo_min, datos.sueldo_max) if datos.sueldo_mensual else (None, None)
     empresa = datos.empresa or "Empresa no informada"
     huella = hashlib.sha256(texto.encode("utf-8")).hexdigest()[:12]
-    return Vacante(
+    vacante = Vacante(
         id=f"manual:{huella}",
         fuente="manual",
         url=url,
@@ -105,3 +111,4 @@ async def extraer_vacante(
         publicada_en=utc_now(),
         dedup_key=calcular_dedup_key(empresa, datos.titulo),
     )
+    return vacante, salida.input_tokens, salida.output_tokens

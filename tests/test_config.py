@@ -3,26 +3,23 @@ from scout.config import ScoutSettings
 
 # Por defecto Scout arranca en modo seguro: sin Gemini real y con vacantes offline.
 def test_defaults_seguros(monkeypatch):
-    for var in ("USE_REAL_GEMINI", "GEMINI_API_KEY", "SCOUT_OFFLINE", "ADZUNA_APP_ID", "ADZUNA_APP_KEY"):
+    for var in ("USE_REAL_GEMINI", "GEMINI_API_KEY", "SCOUT_OFFLINE"):
         monkeypatch.delenv(var, raising=False)
 
     settings = ScoutSettings()
 
     assert settings.use_real_gemini is False
     assert settings.scout_offline is True
-    assert settings.adzuna_enabled is False
     assert settings.scout_max_steps == 12
 
 
-# Adzuna es opcional: se habilita solo con las dos credenciales, y la key no se expone.
-def test_adzuna_requiere_credenciales_y_se_enmascara(monkeypatch):
-    monkeypatch.setenv("ADZUNA_APP_ID", "abc")
-    monkeypatch.setenv("ADZUNA_APP_KEY", "secreto-123")
+# La API key nunca aparece en la configuración que se muestra o se registra (C3).
+def test_la_key_se_enmascara(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "secreto-123")
 
     settings = ScoutSettings()
 
-    assert settings.adzuna_enabled is True
-    assert settings.safe_dict()["adzuna_app_key"] == "***configurada***"
+    assert settings.safe_dict()["gemini_api_key"] == "***configurada***"
     assert "secreto-123" not in str(settings.safe_dict())
 
 

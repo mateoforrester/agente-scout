@@ -29,18 +29,24 @@ DESCRIPCION = (
     "vale la pena evaluar. Usar cuando el usuario pide buscar vacantes o hacer una búsqueda con "
     "filtros (palabras clave, últimos N días). No usar para evaluar una vacante ya conocida ni "
     "para traer el detalle de una sola vacante. `consulta` va en español; `consulta_en` es la "
-    "misma búsqueda en inglés para las fuentes internacionales."
+    "misma búsqueda en inglés para las fuentes internacionales. Usar de 1 a 3 palabras clave (el "
+    "rol o la habilidad principal): las fuentes devuelven solo las vacantes con todas las palabras, "
+    "así que una frase larga da 0 resultados."
 )
 
-# Cantidad máxima de vacantes que pasan a evaluación por búsqueda (sección 10).
+# Cantidad máxima de vacantes que pasan a evaluación por búsqueda (sección 10). Las que quedan
+# afuera se informan como `pendientes_ids`: el agente puede evaluarlas en un segundo lote.
 MAX_PARA_EVALUAR = 10
+# Cuántos ids pendientes se nombran en el texto que lee el agente (el resto va en la metadata).
+MAX_PENDIENTES_EN_TEXTO = 20
 
 
 class BuscarVacantesArgs(BaseModel):
     """Argumentos que propone el modelo."""
 
-    consulta: str = Field(min_length=3, max_length=100)
-    consulta_en: str | None = Field(default=None, min_length=3, max_length=100)
+    consulta: str = Field(min_length=3, max_length=100, description="De 1 a 3 palabras clave, en español")
+    consulta_en: str | None = Field(default=None, min_length=3, max_length=100,
+                                    description="Las mismas palabras clave, en inglés")
     dias: int = Field(default=7, ge=1, le=30)
     max_resultados: int = Field(default=20, ge=1, le=50)
 
@@ -51,6 +57,29 @@ _PALABRAS_VACIAS = {
     "busco", "buscame", "quiero", "trabajo", "empleo", "vacante", "vacantes", "puesto", "remoto",
     "presencial", "hibrido", "the", "and", "for", "with", "job", "jobs", "remote", "work",
 }
+
+
+def _alternar_fuentes(vacantes: list[Vacante]) -> list[Vacante]:
+    """Intercala por fuente conservando el orden dentro de cada una: A1, B1, A2, B2, …"""
+    por_fuente: dict[str, list[Vacante]] = {}
+    for vacante in vacantes:
+        por_fuente.setdefault(vacante.fuente, []).append(vacante)
+    salida, colas = [], list(por_fuente.values())
+    while any(colas):
+        for cola in colas:
+            if cola:
+                salida.append(cola.pop(0))
+    return salida
+
+
+def _alternar_por_grupos(vacantes: list[Vacante], orden: dict[str, tuple]) -> list[Vacante]:
+    """Alterna fuentes **dentro** de cada grupo (no evaluadas / ya evaluadas), sin mezclarlos.
+
+    Así el orden por parecido se respeta en lo grueso y ninguna fuente acapara los lugares.
+    """
+    nuevas = [v for v in vacantes if not orden[v.id][0]]
+    vistas = [v for v in vacantes if orden[v.id][0]]
+    return _alternar_fuentes(nuevas) + _alternar_fuentes(vistas)
 
 
 def _tokens(texto: str) -> set[str]:
@@ -74,6 +103,19 @@ def palabras_del_perfil(perfil: Perfil, prefs: Preferencias | None) -> set[str]:
     if prefs:
         textos += prefs.roles_buscados
     return {token for texto in textos for token in _tokens(texto)}
+
+
+def puntaje_de_relevancia(vacante: Vacante, *, palabras_perfil: set[str], palabras_consulta: set[str]) -> int:
+    """Qué tan parecida es la vacante a lo que se buscó y al perfil. Gratis y sin IA.
+
+    Cuenta palabras en común: pesa más lo que se pidió (la consulta) y lo que aparece en el
+    título que lo que aparece solo en la descripción. Solo ordena: no descarta nada ni reemplaza
+    la evaluación del modelo, decide **cuáles se evalúan primero** cuando hay más de 10.
+    """
+    titulo = _tokens(vacante.titulo)
+    descripcion = _tokens(vacante.descripcion)
+    return (3 * len(palabras_consulta & titulo) + 2 * len(palabras_perfil & titulo)
+            + len((palabras_consulta | palabras_perfil) & descripcion))
 
 
 def motivo_de_descarte(
@@ -176,13 +218,13 @@ def crear_buscar_vacantes(
         ]
         ids, nuevas = repo.guardar_vacantes(vacantes)
 
-        palabras = palabras_del_perfil(perfil, prefs) if perfil else set()
-        palabras |= palabras_de_la_consulta(args["consulta"], args.get("consulta_en"))
+        palabras_perfil = palabras_del_perfil(perfil, prefs) if perfil else set()
+        palabras_consulta = palabras_de_la_consulta(args["consulta"], args.get("consulta_en"))
         para_evaluar, descartadas = [], []
         for vacante in repo.obtener_vacantes(ids):
             motivo = motivo_de_descarte(
                 vacante,
-                palabras_perfil=palabras,
+                palabras_perfil=palabras_perfil | palabras_consulta,
                 prefs=prefs,
                 rechazada=repo.fue_rechazada(user_id, vacante.id),
             )
@@ -191,17 +233,47 @@ def crear_buscar_vacantes(
             else:
                 para_evaluar.append(vacante)
 
-        # Las más recientes primero; el resto queda guardado para una próxima búsqueda.
-        para_evaluar.sort(key=lambda v: v.publicada_en or datetime.min.replace(tzinfo=desde.tzinfo), reverse=True)
+        # Orden de evaluación (encontrado en la prueba real del 21/11, cuando se elegían las 10 más
+        # recientes aunque hubiera otras más parecidas):
+        #   1. primero las que todavía no se evaluaron (las ya vistas no se pierden: quedan en
+        #      "vacantes evaluadas recientes" y se reutilizan sin costo si se vuelven a pedir);
+        #   2. después las más parecidas a la consulta y al perfil;
+        #   3. a igual parecido, las más recientes;
+        # y alternando fuentes, para que una sola (Himalayas) no ocupe los 10 lugares y deje
+        # afuera a otra (Get on Board, la de LatAm en español).
+        minimo = datetime.min.replace(tzinfo=desde.tzinfo)
+
+        def ya_evaluada(vacante: Vacante) -> bool:
+            previa = repo.ultima_evaluacion(user_id, vacante.id)
+            return previa is not None and previa.status != "ERROR"
+
+        orden = {
+            v.id: (ya_evaluada(v),
+                   -puntaje_de_relevancia(v, palabras_perfil=palabras_perfil, palabras_consulta=palabras_consulta),
+                   -(v.publicada_en or minimo).timestamp())
+            for v in para_evaluar
+        }
+        para_evaluar = _alternar_por_grupos(sorted(para_evaluar, key=lambda v: orden[v.id]), orden)
         seleccion = [v.id for v in para_evaluar[:MAX_PARA_EVALUAR]]
+        pendientes = [v.id for v in para_evaluar[MAX_PARA_EVALUAR:]]
 
         caidas = [f["fuente"] for f in fuentes if f["status"] == "failed"]
         resumen = (
             f"Encontré {len(ids)} vacantes ({nuevas} nuevas). Para evaluar: {len(seleccion)} "
             f"({', '.join(seleccion) or 'ninguna'}). Descartadas por filtro: {len(descartadas)}."
         )
+        if pendientes:
+            nombrados = pendientes[:MAX_PENDIENTES_EN_TEXTO]
+            resumen += (
+                f" Quedan {len(pendientes)} sin evaluar, que cumplen el filtro pero se parecen menos "
+                f"(pendientes_ids: {', '.join(nombrados)}{', …' if len(pendientes) > len(nombrados) else ''})."
+            )
         if caidas:
             resumen += f" Atención: no se pudo consultar {', '.join(caidas)}."
+        palabras = max(len(args["consulta"].split()), len((args.get("consulta_en") or "").split()))
+        if not ids and not caidas and palabras > 3:
+            # Las fuentes buscan todas las palabras a la vez: con una frase larga no aparece nada.
+            resumen += " Sin resultados: la consulta tiene muchas palabras; probá con 1 a 3 palabras clave."
 
         return ToolResult(
             ok=True,
@@ -209,7 +281,8 @@ def crear_buscar_vacantes(
             metadata={
                 "status": status,
                 "vacante_ids": seleccion,
-                "pendientes": len(para_evaluar) - len(seleccion),
+                "pendientes": len(pendientes),
+                "pendientes_ids": pendientes,
                 "descartadas": descartadas,
                 "fuentes": fuentes,
             },

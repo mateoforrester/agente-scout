@@ -27,8 +27,8 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .hitl import DecisionMismatchError, HumanDecision
-from .servicio import (VERSION, ArchivoGrandeError, EntradaInvalidaError, NoListoError, ScoutService,
-                       TransicionInvalidaError)
+from .servicio import (VERSION, ArchivoGrandeError, EntradaInvalidaError, ModeloNoDisponibleError, NoListoError,
+                       ScoutService, TransicionInvalidaError)
 
 log = logging.getLogger("scout.api")
 _servicio: ScoutService | None = None
@@ -179,6 +179,8 @@ class ConversacionOut(BaseModel):
     updated_at: str
     mensajes: int
     pendientes: int
+    tokens: int
+    costo_usd: float
 
 
 class MensajeOut(BaseModel):
@@ -209,13 +211,28 @@ class CvOut(BaseModel):
     url: str | None
 
 
+class GrafoOut(BaseModel):
+    nodos: dict[str, Literal["corriendo", "hecho", "esperando", "error", "sin_ejecutar"]]
+    aristas: list[list[str]]
+
+
 class InspeccionOut(BaseModel):
+    """El panel "Qué está haciendo Scout": sale de la traza y del checkpoint (solo observa)."""
+
     run_id: str | None
     thread_id: str | None
+    objetivo: str | None
     traza: list[dict[str, Any]]
     estado: dict[str, Any] | None
     contexto: dict[str, Any] | None
     memoria: list[dict[str, Any]]
+    grafo: GrafoOut
+    modelo: list[dict[str, Any]]
+    resumen: dict[str, Any] | None
+    clases: dict[str, bool]
+    decidido_por: list[dict[str, str]]
+    pedidos: list[dict[str, Any]]
+    fuera_del_agente: list[dict[str, Any]] = []  # carga del CV, perfil confirmado, vacante pegada
 
 
 # ---------------------------------------------------------------------------
@@ -223,7 +240,8 @@ class InspeccionOut(BaseModel):
 # ---------------------------------------------------------------------------
 
 def a_error_http(exc: Exception) -> HTTPException:
-    """Inexistente = 404, conflicto con el estado = 409, no aplicable = 422, demasiado grande = 413."""
+    """Inexistente = 404, conflicto con el estado = 409, no aplicable = 422, demasiado grande = 413,
+    el modelo no respondió = 503 (una dependencia no disponible, C14 p13)."""
     if isinstance(exc, KeyError):
         return HTTPException(status_code=404, detail="No existe el recurso")
     if isinstance(exc, ArchivoGrandeError):
@@ -232,10 +250,14 @@ def a_error_http(exc: Exception) -> HTTPException:
         return HTTPException(status_code=422, detail=str(exc))
     if isinstance(exc, (DecisionMismatchError, TransicionInvalidaError)):
         return HTTPException(status_code=409, detail=str(exc))
+    if isinstance(exc, ModeloNoDisponibleError):
+        return HTTPException(status_code=503, detail=str(exc))
     return HTTPException(status_code=500, detail="Error interno")
 
 
-_ERRORES = (KeyError, ArchivoGrandeError, EntradaInvalidaError, DecisionMismatchError, TransicionInvalidaError)
+_ERRORES = (KeyError, ArchivoGrandeError, EntradaInvalidaError, DecisionMismatchError, TransicionInvalidaError,
+            ModeloNoDisponibleError)
+_R503 = {503: {"description": "Gemini no respondió (cuota, saturación o falla); el chat lo explica"}}
 _R404 = {404: {"description": "No existe"}}
 _R409 = {409: {"description": "Contradice el estado (versión vieja, ya respondido, sin pausa)"}}
 _R422 = {422: {"description": "El JSON no cumple el contrato o no se puede aplicar"}}
@@ -254,6 +276,9 @@ def _sse(evento: str, datos: Any) -> str:
 
 def _en_vivo(operacion: Callable[..., dict]) -> StreamingResponse:
     """Corre una operación del servicio y manda su progreso por SSE **mientras** trabaja.
+
+    Eventos (`event:` de SSE): `progreso` (aviso legible), `nodo` (corriendo / hecho / esperando /
+    error), `skill`, `modelo` (tokens y ms de cada decisión) y `tool` (inicio y fin).
 
     El agente corre en un thread; cada evento pasa por una cola al generador que responde. Si el
     cliente se va, el agente termina igual y lo hecho queda guardado (el state está en el backend,
@@ -277,7 +302,7 @@ def _en_vivo(operacion: Callable[..., dict]) -> StreamingResponse:
         while True:
             tipo, valor = cola.get()
             if tipo == "evento":
-                yield _sse("progreso" if valor.get("tipo") == "progreso" else "nodo", valor)
+                yield _sse(valor.get("tipo") or "progreso", valor)
             elif tipo == "fin":
                 yield _sse("pausado" if valor["estado"] == "esperando_decision" else "terminado", valor)
                 return
@@ -364,7 +389,7 @@ def sincronizar(conv_id: str) -> dict:
 # ---------------------------------------------------------------------------
 
 @app.post("/conversaciones/{conv_id}/cv", status_code=201, tags=["perfil"],
-          responses={**_R404, **_R422, 413: {"description": "Más de 10 MB"}})
+          responses={**_R404, **_R422, **_R503, 413: {"description": "Más de 10 MB"}})
 def cargar_cv(conv_id: str, archivo: UploadFile = File(...)) -> dict:
     """CV adjunto (PDF o DOCX): se ocultan los datos personales y aparece el formulario en el chat."""
     # `def` y no `async def`: leer el CV llama a Gemini con su propio event loop (`correr_async`),
@@ -472,7 +497,8 @@ def vacantes(ids: str = Query(..., description="Ids separados por coma")) -> lis
     return obtener_servicio().vacantes([i for i in ids.split(",") if i])
 
 
-@app.post("/conversaciones/{conv_id}/vacantes", status_code=201, tags=["vacantes"], responses={**_R404, **_R422})
+@app.post("/conversaciones/{conv_id}/vacantes", status_code=201, tags=["vacantes"],
+          responses={**_R404, **_R422, **_R503})
 def pegar_vacante(conv_id: str, payload: VacanteManualIn) -> dict:
     """Vacante pegada a mano: se registra, se evalúa y aparece como tarjeta en el chat."""
     return _llamar(lambda: obtener_servicio().pegar_vacante(conv_id, payload.texto, payload.url))
@@ -528,6 +554,13 @@ def eventos_replay(run_id: str) -> StreamingResponse:
     """Los mismos eventos en formato SSE. Es un **replay**: reproduce lo guardado y termina."""
     guardados = _llamar(lambda: obtener_servicio().eventos(run_id))
     return StreamingResponse((_sse(e["event"], e) for e in guardados), media_type="text/event-stream")
+
+
+@app.get("/conversaciones/{conv_id}/pedidos", tags=["observación"], responses=_R404)
+def pedidos(conv_id: str) -> list[dict]:
+    """Lo que costó la conversación: los pedidos al agente y lo que usó el modelo fuera de él (carga del CV,
+    vacante pegada), con tokens, costo y cómo terminó cada uno. Suma lo mismo que la barra lateral."""
+    return _llamar(lambda: obtener_servicio().pedidos(conv_id))
 
 
 @app.get("/conversaciones/{conv_id}/inspeccion", tags=["observación"], response_model=InspeccionOut,

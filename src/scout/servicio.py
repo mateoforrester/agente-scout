@@ -28,6 +28,7 @@ from .app_factory import AgenteArmado, crear_agente
 from .chat import Conversacion
 from .config import ScoutSettings
 from .demo import perfil_demo
+from .agent.graph import NODOS_INFO
 from .exportar import cv_a_pdf
 from .hitl import DecisionMismatchError, HumanDecision, ProposedAction
 from .schemas import Perfil, Preferencias
@@ -39,7 +40,7 @@ log = logging.getLogger("scout.servicio")
 # Campos que un usuario puede editar en cada pausa (los mismos que acepta el grafo).
 CAMPOS_EDITABLES = {"aprobar_intencion": set(), "revisar_cv": {"contenido"}}
 # Por qué terminó un pedido sin éxito (estado "fallido").
-_STOP_FALLIDO = {"unrecoverable_error"}
+_STOP_FALLIDO = {"unrecoverable_error", "cuota_agotada"}
 # El actor que usa la interfaz de Scout; cualquier otro (Swagger, otro programa) queda marcado en el chat.
 ACTOR_INTERFAZ = "usuario"
 MAX_CV_BYTES = 10 * 1024 * 1024
@@ -56,6 +57,17 @@ class EntradaInvalidaError(ValueError):
 
 class ArchivoGrandeError(ValueError):
     """El archivo supera el máximo permitido."""
+
+
+# Operaciones fuera del agente que usan el modelo: las que muestra la pestaña Pedidos y suman costo.
+_OPERACIONES_CON_MODELO = {"cv", "vacante"}
+# Cómo terminó cada operación fuera del agente, como lo lee la pestaña Pedidos.
+_RESULTADO_OPERACION = {"ok": "listo", "error": "Gemini no respondió", "ilegible": "archivo sin texto",
+                        "error_evaluacion": "no se pudo evaluar"}
+
+
+class ModeloNoDisponibleError(RuntimeError):
+    """Gemini no respondió (cuota agotada, saturado o falla). El chat ya tiene el mensaje que lo explica."""
 
 
 class NoListoError(RuntimeError):
@@ -135,10 +147,14 @@ class ScoutService:
     def arquitectura(self) -> dict:
         """Qué hay adentro, leído del código que corre (como `/api/architecture` de `agente_c13`)."""
         grafo = self.agente.graph.get_graph()
+        nodos = [n for n in grafo.nodes if not n.startswith("__")]
         return {
             "modo": self.armado.modo,
-            "nodos": [n for n in grafo.nodes if not n.startswith("__")],
-            "aristas": sorted({f"{e.source} -> {e.target}" for e in grafo.edges}),
+            "nodos": nodos,
+            # Con `condicional` y sin las vueltas de un nodo a sí mismo (reintentos de la pausa).
+            "aristas": [{"origen": e.source, "destino": e.target, "condicional": bool(e.conditional)}
+                        for e in grafo.edges if e.source != e.target],
+            "nodos_info": {n: NODOS_INFO.get(n, {}) for n in nodos},
             "tools": {nombre: tool.kind for nombre, tool in self.agente.registry.tools.items()},
             "skills": [{"nombre": s["name"], "version": s["version"], "tools": s["tool_hints"]}
                        for s in self.agente.skills.list_summaries()],
@@ -149,9 +165,15 @@ class ScoutService:
     # -- conversaciones ----------------------------------------------------
 
     def conversaciones(self) -> list[dict]:
-        """Conversaciones con cuántas pausas esperan una decisión (el ⏸ de la barra lateral)."""
-        return [{**c, "pendientes": len(self.agente.pendientes(conversacion_id=c["conv_id"]))}
-                for c in self.repo.listar_conversaciones(self.user_id)]
+        """Conversaciones con cuántas pausas esperan una decisión (⏸) y cuánto costaron sus pedidos."""
+        salida = []
+        for c in self.repo.listar_conversaciones(self.user_id):
+            # Incluye los pedidos abiertos (en pausa), con su costo desde el checkpoint: el mismo número que el panel.
+            pedidos = self.pedidos(c["conv_id"], limite=1000)
+            salida.append({**c, "pendientes": len(self.agente.pendientes(conversacion_id=c["conv_id"])),
+                           "tokens": sum((p["input_tokens"] or 0) + (p["output_tokens"] or 0) for p in pedidos),
+                           "costo_usd": round(sum(p["costo_usd"] or 0 for p in pedidos), 6)})
+        return salida
 
     def crear_conversacion(self) -> dict:
         with self.lock:
@@ -159,10 +181,16 @@ class ScoutService:
         return next(c for c in self.conversaciones() if c["conv_id"] == conv_id)
 
     def borrar_conversacion(self, conv_id: str) -> None:
-        """Borra el chat y los pedidos; lo que es del usuario (perfil, CV, evaluaciones) queda."""
+        """Borra el chat y los pedidos, con sus checkpoints y su traza; perfil, CV y evaluaciones quedan."""
         with self.lock:
             self._conversacion(conv_id)
+            self._borrar_rastro_de_runs(self.repo.listar_runs(self.user_id, conv_id=conv_id, limite=1_000_000)
+                                        + self._ids_de_operaciones(conv_id))
             self.repo.borrar_conversacion(self.user_id, conv_id)
+
+    def _ids_de_operaciones(self, conv_id: str | None = None) -> list[str]:
+        """Las operaciones fuera del agente (CV, perfil, vacante pegada): su id es el `run_id` en la traza."""
+        return [o["op_id"] for o in self.repo.operaciones(self.user_id, conv_id=conv_id, limite=1_000_000)]
 
     def _conversacion(self, conv_id: str) -> Conversacion:
         if conv_id not in {c["conv_id"] for c in self.repo.listar_conversaciones(self.user_id)}:
@@ -210,7 +238,9 @@ class ScoutService:
         if len(contenido) > MAX_CV_BYTES:
             raise ArchivoGrandeError("El CV supera los 10 MB")
         with self.lock:
-            self._conversacion(conv_id).cargar_cv(nombre, contenido)
+            conversacion = self._conversacion(conv_id)
+            if conversacion.cargar_cv(nombre, contenido) == "error":
+                raise ModeloNoDisponibleError(conversacion.mensajes(limite=1)[-1]["content"])
 
     def perfil_de_ejemplo(self, conv_id: str) -> None:
         """Solo en modo demo: el perfil ficticio, como formulario para revisar y confirmar."""
@@ -388,6 +418,8 @@ class ScoutService:
                 vacante = conversacion.pegar_vacante(texto, url)
             except VacanteManualError as exc:
                 raise EntradaInvalidaError(str(exc)) from exc
+            if vacante is None:
+                raise ModeloNoDisponibleError(conversacion.mensajes(limite=1)[-1]["content"])
             return vacante.model_dump(mode="json")
 
     def feedback(self, conv_id: str, vacante_id: str, interes: bool, motivo: str | None) -> dict:
@@ -435,27 +467,115 @@ class ScoutService:
 
     # -- inspección y privacidad -------------------------------------------------
 
+    def pedidos(self, conv_id: str, *, limite: int = 30) -> list[dict]:
+        """Lo que costó la conversación, del más reciente al más viejo: los pedidos al agente (`tipo`
+        "pedido"; los abiertos, con su costo desde el checkpoint) y lo que usó el modelo por fuera del
+        agente (`tipo` "operacion": carga del CV, vacante pegada). La barra lateral suma esta misma
+        lista, así su total coincide con la pestaña Pedidos del panel."""
+        self._conversacion(conv_id)
+        # Solo las que usan el modelo: perfil confirmado, feedback y preferencias cuestan 0 y están en la traza.
+        salida = [{"run_id": o["op_id"], "tipo": "operacion", "objetivo": o["descripcion"],
+                   "created_at": o["created_at"], "terminado_at": o["created_at"],
+                   "input_tokens": o["input_tokens"], "output_tokens": o["output_tokens"],
+                   "costo_usd": o["costo_usd"], "stop_reason": _RESULTADO_OPERACION.get(o["resultado"], o["resultado"])}
+                  for o in self.repo.operaciones(self.user_id, conv_id=conv_id, limite=limite)
+                  if o["tipo"] in _OPERACIONES_CON_MODELO]
+        for fila in self.repo.pedidos(self.user_id, conv_id=conv_id, limite=limite):
+            fila = {**fila, "tipo": "pedido"}
+            if fila["costo_usd"] is None:  # en pausa o en curso: todavía no se cerró
+                valores = self.agente.estado(fila["run_id"])["values"]
+                fila = {**fila, "input_tokens": valores.get("input_tokens", 0) or 0,
+                        "output_tokens": valores.get("output_tokens", 0) or 0,
+                        "costo_usd": inspeccion.costo_usd(valores.get("input_tokens", 0) or 0,
+                                                          valores.get("output_tokens", 0) or 0,
+                                                          input_usd_per_million=self.agente.settings.input_usd_per_million,
+                                                          output_usd_per_million=self.agente.settings.output_usd_per_million),
+                        "stop_reason": "esperando tu decisión" if self.agente.pendiente(fila["run_id"]) else "en curso"}
+            salida.append(fila)
+        salida.sort(key=lambda f: f["created_at"], reverse=True)
+        return salida[:limite]
+
     def inspeccion(self, conv_id: str) -> dict:
-        """Lo que muestra el panel "🔍 Qué está haciendo Scout": del último pedido de la conversación."""
+        """Lo que muestra el panel "🔍 Qué está haciendo Scout", del último pedido de la conversación.
+
+        Todo sale de la traza y del checkpoint: el panel solo observa (como el laboratorio de C13).
+        """
         self._conversacion(conv_id)
         memoria = inspeccion.memoria_legible(self.agente.memory)
+        nodos = [n for n in self.agente.graph.get_graph().nodes if not n.startswith("__")]
         run_id = inspeccion.ultimo_run(self.repo, self.user_id, conv_id)
+        # Lo que pasó fuera del agente en esta conversación (CV, perfil, vacante pegada), en orden.
+        operaciones = set(self._ids_de_operaciones(conv_id))
+        fuera = [e for e in self.agente.traces.read_all() if e["run_id"] in operaciones] if operaciones else []
+        vacio = {"run_id": None, "thread_id": None, "objetivo": None, "traza": [], "estado": None, "contexto": None,
+                 "memoria": memoria, "grafo": inspeccion.estado_del_grafo([], nodos=nodos), "modelo": [],
+                 "resumen": None, "clases": {c: False for c in inspeccion.CLASES}, "decidido_por": [],
+                 "pedidos": self.pedidos(conv_id), "fuera_del_agente": inspeccion.traza_legible(fuera)}
         if run_id is None:
-            return {"run_id": None, "thread_id": None, "traza": [], "estado": None, "contexto": None,
-                    "memoria": memoria}
+            return vacio
         eventos = inspeccion.eventos_del_run(self.agente.traces, run_id)
-        estado = inspeccion.estado_legible(self.agente.estado(run_id),
-                                           input_usd_per_million=self.agente.settings.input_usd_per_million,
+        snapshot = self.agente.estado(run_id)
+        estado = inspeccion.estado_legible(snapshot, input_usd_per_million=self.agente.settings.input_usd_per_million,
                                            output_usd_per_million=self.agente.settings.output_usd_per_million)
-        return {"run_id": run_id, "thread_id": self.repo.thread_de(run_id),
+        return {**vacio, "run_id": run_id, "thread_id": self.repo.thread_de(run_id),
+                "objetivo": self.repo.objetivo_de_run(run_id),
                 "traza": inspeccion.traza_legible(eventos), "estado": estado,
-                "contexto": inspeccion.contexto_del_ultimo_paso(eventos), "memoria": memoria}
+                "contexto": inspeccion.contexto_del_ultimo_paso(eventos),
+                "grafo": inspeccion.estado_del_grafo(eventos, nodos=nodos, proximos=snapshot["next"]),
+                "modelo": inspeccion.llamadas_al_modelo(eventos),
+                "resumen": inspeccion.resumen_del_pedido(eventos, estado),
+                "clases": inspeccion.clases_en_uso(eventos),
+                "decidido_por": inspeccion.decidido_por(eventos)}
+
+    def _borrar_rastro_de_runs(self, run_ids: list[str]) -> None:
+        """Lo que un pedido deja fuera del repo: su checkpoint (el State de LangGraph, que puede tener el
+        CV en revisión) y sus eventos en la traza JSONL."""
+        for run_id in run_ids:
+            thread_id = self.repo.thread_de(run_id)
+            if thread_id:
+                self.agente.graph.checkpointer.delete_thread(thread_id)
+        self.agente.traces.borrar_runs(set(run_ids))
+
+    def _compactar_bases(self) -> None:
+        """Que lo borrado no quede en el archivo: VACUUM reescribe la base sin las páginas viejas.
+
+        Con WAL, VACUUM escribe la base nueva en el `-wal`; el checkpoint de **después** la pasa al
+        archivo principal y vacía el `-wal`. (Verificado buscando los bytes: `tests/test_privacidad.py`.)
+        """
+        import sqlite3
+
+        settings = self.agente.settings
+        for ruta in (settings.memory_db_path, settings.vacancy_db_path):
+            conn = sqlite3.connect(ruta, timeout=10, isolation_level=None)
+            try:
+                conn.execute("VACUUM")
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            finally:
+                conn.close()
+        conexion = getattr(self.agente, "_conn", None)  # la del checkpointer (SqliteSaver)
+        if conexion is not None:
+            conexion.commit()
+            nivel, conexion.isolation_level = conexion.isolation_level, None
+            try:
+                conexion.execute("VACUUM")
+                conexion.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            finally:
+                conexion.isolation_level = nivel
 
     def borrar_todo(self) -> None:
-        """Privacidad: borra perfil, preferencias, chat, evaluaciones y CV del usuario."""
+        """Privacidad: borra **todo** lo del usuario. No se puede deshacer.
+
+        Perfil, preferencias y feedback (memoria); conversaciones, pedidos, evaluaciones y CV adaptados
+        (repo); el checkpoint de cada pedido y sus eventos en la traza; y compacta las bases para que
+        no queden restos. Quedan las vacantes (datos públicos de las fuentes). Scout nunca guarda el
+        archivo del CV original.
+        """
         with self.lock:
+            self._borrar_rastro_de_runs(self.repo.listar_runs(self.user_id, limite=1_000_000)
+                                        + self._ids_de_operaciones())
             self.agente.memory.borrar_todo(purgar=True)
             self.repo.borrar_usuario(self.user_id)
+            self._compactar_bases()
 
 
 def _etiqueta(tipo: str, decision: HumanDecision) -> str:

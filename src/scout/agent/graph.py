@@ -35,12 +35,13 @@ import time
 from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
+from langgraph.errors import GraphInterrupt
 from langgraph.types import interrupt
 from pydantic import ValidationError
 
 from ..cv import diff_de_edicion, validar_edicion
 from ..hitl import DecisionMismatchError, ProposedAction, apply_human_decision, build_action, canonical_hash
-from ..llm.errors import LLMError, TransientProviderError
+from ..llm.errors import CuotaAgotadaError, LLMError, mensaje_para_el_usuario
 from ..memory import CandidateMemory
 from ..observability import JsonlTraceStore, sanitize_for_trace
 from ..schemas import huella_candidato
@@ -53,7 +54,7 @@ from ..vacancy_repo import VacancyRepo
 from ..observability import costo_usd
 from .contexto import armar_contexto_agente, resumen_para_traza
 from .deciders import Decider, VistaDecider
-from .progreso import emitir, mensaje_de_tool
+from .progreso import emitir, emitir_evento, mensaje_de_tool, motivo_skill
 
 # Tools que solo tienen sentido si hay vacantes evaluadas, en este pedido o en uno anterior
 # (allowed_tools por paso, C9 p11).
@@ -72,6 +73,106 @@ MAX_REPETICIONES = 2
 SKILL_POR_DEFECTO = "busqueda-laboral"
 # El botón "Adaptar CV" no pasa por el selector: el pedido ya dice qué skill corresponde.
 SKILL_PEDIDO_EXPLICITO = "adaptacion-cv"
+
+# Clase del curso que muestra cada tool, además de C9 (los chips del panel en vivo; la interfaz no
+# conoce nombres de tools: el dato viaja en el evento).
+_CLASE_DE_TOOL = {"buscar_vacantes": "C13 Fuentes", "adaptar_cv": "C12 Generador–Revisor"}
+
+# Ficha de cada nodo, junto al código que describe (como `nodeInfo` del laboratorio de C13).
+# La muestra el panel "Qué está haciendo Scout" al elegir un nodo. Un test exige que cada nodo
+# del grafo tenga la suya, así no se desactualiza. `decide`: quién toma la decisión en ese nodo.
+NODOS_INFO: dict[str, dict[str, str]] = {
+    "preparar": {
+        "fila": 0, "lado": "centro",
+        "subtitulo": "carga perfil y elige la skill",
+        "que_hace": "Lee el perfil y las preferencias confirmadas, elige la skill del pedido y arma lo fijo del "
+                    "contexto. Sin perfil o con preferencias vencidas, termina pidiéndolas.",
+        "decide": "código", "archivo": "src/scout/agent/graph.py · preparar()", "clase": "C10 (preparación, skills)",
+    },
+    "decidir": {
+        "fila": 1, "lado": "centro",
+        "subtitulo": "elige la próxima tool",
+        "que_hace": "El modelo lee el contexto armado con presupuesto y elige la próxima tool o termina. Antes, el "
+                    "código revisa los límites (pasos, tools, tiempo, costo) y qué tools puede ver.",
+        "decide": "modelo", "archivo": "src/scout/agent/graph.py · decidir()", "clase": "C9 (agent loop), C10 (contexto)",
+    },
+    "ejecutar_tool": {
+        "fila": 2, "lado": "centro",
+        "subtitulo": "registry + policy",
+        "que_hace": "Ejecuta la tool elegida por el registry: valida los argumentos, autoriza con la policy y "
+                    "guarda la observación. Una tool que no se ofreció o repetida no se ejecuta.",
+        "decide": "código", "archivo": "src/scout/agent/graph.py · ejecutar_tool()", "clase": "C9 (tools, registry, policy)",
+    },
+    "pedido_explicito": {
+        "fila": 0, "lado": "costado",
+        "subtitulo": "botón Adaptar CV",
+        "que_hace": "El usuario pidió adaptar el CV con el botón: el pedido cuenta como su aprobación y se registra "
+                    "como decisión humana.",
+        "decide": "vos", "archivo": "src/scout/agent/graph.py · pedido_explicito()", "clase": "C11 (decisión humana)",
+    },
+    "aprobar_intencion": {
+        "fila": 3, "lado": "centro",
+        "subtitulo": "⏸ ¿te adapto el CV?",
+        "que_hace": "Pausa (interrupt) hasta que el usuario apruebe o rechace adaptar el CV para esa vacante. "
+                    "La decisión queda atada a la versión y el hash de la propuesta.",
+        "decide": "vos", "archivo": "src/scout/agent/graph.py · aprobar_intencion()", "clase": "C11 (HITL 1)",
+    },
+    "rechazar_propuesta": {
+        "fila": 3, "lado": "costado",
+        "subtitulo": "registra el rechazo",
+        "que_hace": "Marca la vacante como rechazada (no se vuelve a proponer) y le avisa al agente, que sigue.",
+        "decide": "código", "archivo": "src/scout/agent/graph.py · rechazar_propuesta()", "clase": "C11",
+    },
+    "policy_intencion": {
+        "fila": 4, "lado": "centro",
+        "subtitulo": "policy + vacante abierta",
+        "que_hace": "Aprobar no es ejecutar: la policy vuelve a autorizar la acción concreta y se revisa que la "
+                    "vacante siga publicada antes de gastar en el CV.",
+        "decide": "código", "archivo": "src/scout/agent/graph.py · policy_intencion()", "clase": "C9 (policy), C11",
+    },
+    "generar_cv": {
+        "fila": 5, "lado": "centro",
+        "subtitulo": "generador + revisor",
+        "que_hace": "Genera el CV adaptado (generador → validador en código → revisor con checklist) con el registro "
+                    "de acciones: si se cae a mitad, no se repite ni se duplica.",
+        "decide": "modelo", "archivo": "src/scout/agent/graph.py · generar_cv() → tools/adaptar_cv.py",
+        "clase": "C12 (Generator–Critic), C7 (grounding), C11 (idempotencia)",
+    },
+    "revisar_cv": {
+        "fila": 6, "lado": "centro",
+        "subtitulo": "⏸ revisá el CV",
+        "que_hace": "Pausa (interrupt) para que el usuario acepte, edite o descarte el CV. Editar crea una versión "
+                    "nueva que vuelve a revisión.",
+        "decide": "vos", "archivo": "src/scout/agent/graph.py · revisar_cv()", "clase": "C11 (HITL 2)",
+    },
+    "validar_edicion": {
+        "fila": 6, "lado": "costado",
+        "subtitulo": "avisos + diff",
+        "que_hace": "Revisa la edición del usuario solo para avisar (por ejemplo, algo que no está en el perfil) y "
+                    "calcula el diff. No la bloquea: es su CV.",
+        "decide": "código", "archivo": "src/scout/agent/graph.py · validar_edicion_nodo()", "clase": "C7, C11",
+    },
+    "descartar_cv": {
+        "fila": 7, "lado": "costado",
+        "subtitulo": "descarta el borrador",
+        "que_hace": "El usuario descartó el CV: el borrador queda marcado como descartado y el agente sigue.",
+        "decide": "código", "archivo": "src/scout/agent/graph.py · descartar_cv()", "clase": "C11",
+    },
+    "guardar_cv": {
+        "fila": 7, "lado": "centro",
+        "subtitulo": "registry + policy",
+        "que_hace": "Guarda el CV aceptado como final, por el registry y la policy, con idempotencia: un doble click "
+                    "no lo guarda dos veces.",
+        "decide": "código", "archivo": "src/scout/agent/graph.py · guardar_cv() → tools/guardar_cv.py",
+        "clase": "C9, C11 (idempotencia)",
+    },
+    "persistir": {
+        "fila": 8, "lado": "centro",
+        "subtitulo": "cierra el pedido",
+        "que_hace": "Arma la respuesta final, registra tokens, costo y motivo de cierre del pedido.",
+        "decide": "código", "archivo": "src/scout/agent/graph.py · persistir()", "clase": "C10 (persistencia), C3 (costo)",
+    },
+}
 
 
 class ScoutState(TypedDict, total=False):
@@ -152,6 +253,49 @@ def _resumen_de_resultado(tool: str, ok: bool, metadata: dict) -> str:
     return "Listo"
 
 
+# Cierre de un pedido que corta por un límite (C9 p15): por qué cortó, en una línea.
+_MOTIVO_DEL_CORTE = {
+    "max_steps": "Llegué al máximo de pasos de este pedido.",
+    "budget": "Llegué al máximo de herramientas por pedido.",
+    "timeout": "Se acabó el tiempo de este pedido.",
+    "sin_progreso": "Corté porque estaba repitiendo el mismo paso sin avanzar.",
+    "presupuesto_costo": "Llegué al costo máximo de este pedido.",
+}
+_ORDEN_RECOMENDACION = {"avanzar": 0, "revisar": 1}
+
+
+def resumen_de_evaluadas(observaciones: list[dict], obtener_vacante, *, n: int = 3) -> str | None:
+    """Las mejores vacantes evaluadas en el pedido, para no cerrar con las manos vacías.
+
+    Sale de las observaciones del State (sin llamar al modelo): la última evaluación de cada
+    vacante, sin las descartadas ni las que fallaron, ordenadas por recomendación y encaje.
+    Encontrado en la prueba real del 21/11: el pedido cortó por `sin_progreso` con 10 vacantes
+    evaluadas y respondió solo "me trabé".
+    """
+    ultimas: dict[str, dict] = {}
+    for obs in observaciones:
+        if obs.get("tool") == "evaluar_fit":
+            for r in (obs.get("metadata") or {}).get("resultados") or []:
+                ultimas[r["vacante_id"]] = r
+    utiles = [r for r in ultimas.values()
+              if r.get("recomendacion") in _ORDEN_RECOMENDACION and r.get("status") not in ("ERROR", "NO_EVALUABLE")]
+    if not utiles:
+        return None
+    utiles.sort(key=lambda r: (_ORDEN_RECOMENDACION[r["recomendacion"]], -(r.get("fit") or 0)))
+    lineas = []
+    for r in utiles[:n]:
+        vacante = obtener_vacante(r["vacante_id"])
+        nombre = f"{vacante.titulo} · {vacante.empresa}" if vacante else r["vacante_id"]
+        linea = f"- **{nombre}**: encaje {r.get('fit') or 0}%, {r['recomendacion']}"
+        if r.get("falta_info"):
+            linea += f" (no informa: {', '.join(r['falta_info'])})"
+        lineas.append(linea)
+    texto = "Lo mejor que evalué:\n" + "\n".join(lineas)
+    if utiles[0]["recomendacion"] == "avanzar":
+        texto += "\n\nSi querés, pedime que adapte el CV para alguna de estas."
+    return texto
+
+
 def build_graph(deps: AgentDeps, checkpointer):
     """Construye y compila el grafo con el checkpointer elegido (SqliteSaver en producción)."""
 
@@ -229,12 +373,20 @@ def build_graph(deps: AgentDeps, checkpointer):
 
         intento = deps.repo.marcar_intento(deps.user_id, clave)
         trace(state, "execution_started", tool=tool, idempotency_key=clave, attempt=intento)
+        # Sin el contenido del CV: en el evento en vivo va solo la vacante y la versión.
+        emitir_evento("tool", tool=tool, fase="inicio", clase=_CLASE_DE_TOOL.get(tool),
+                      argumentos={k: v for k, v in args.items() if k in ("vacante_id", "version_propuesta")})
         result = deps.registry.run(
             ToolCall(tool_name=tool, arguments={**args, "clave_accion": clave}),
             context=contexto_de_ejecucion(state, allow_drafts=True),
             policy=deps.policy,
         )
         trazar_eventos_skill(state)
+        emitir_evento("tool", tool=tool, fase="fin", ok=result.ok, clase=_CLASE_DE_TOOL.get(tool),
+                      resumen="listo" if result.ok else str(result.metadata.get("error_code") or "error"),
+                      ms=result.metadata.get("latency_ms"), error_code=result.metadata.get("error_code"),
+                      tokens_entrada=int(result.metadata.get("input_tokens", 0) or 0),
+                      tokens_salida=int(result.metadata.get("output_tokens", 0) or 0))
         trace(state, "execution_result", tool=tool, idempotency_key=clave, attempt=intento,
               result="success" if result.ok else "error", ok=result.ok, status=result.metadata.get("status"),
               error_code=result.metadata.get("error_code"),
@@ -280,6 +432,20 @@ def build_graph(deps: AgentDeps, checkpointer):
         )
         return hechos >= deps.max_analisis_profundos
 
+    def hay_algo_para_profundizar(state: ScoutState) -> bool:
+        """¿Alguna vacante evaluada en este pedido quedó con datos faltantes y se puede leer su página?
+
+        Las de fuentes sin detalle (Himalayas: su página bloquea la lectura) no se pueden profundizar:
+        si son las únicas, la tool no se ofrece y el agente no pierde un paso intentándolo. Si en el
+        pedido no se evaluó nada (por ejemplo, "profundizá la de Acme"), se ofrece como siempre.
+        """
+        resultados = [r for o in state["observaciones"] if o["tool"] == "evaluar_fit" and o["ok"]
+                      for r in (o.get("metadata") or {}).get("resultados", [])]
+        if not resultados:
+            return True
+        return any(r.get("falta_info") and r["vacante_id"].split(":", 1)[0] not in FUENTES_SIN_DETALLE
+                   for r in resultados)
+
     def observacion(tool: str, ok: bool, content: str, metadata: dict | None = None) -> dict:
         """Observación compacta para el state (C11 p5-6: State chico; el detalle va a la traza).
 
@@ -317,6 +483,8 @@ def build_graph(deps: AgentDeps, checkpointer):
         eleccion = elegir_skill(state)
         skill = deps.skills.load(eleccion["selected"])
         emitir("preparar", "Leí tu perfil y tus preferencias", skill=skill["name"])
+        emitir_evento("skill", skill=skill["name"], version=skill["version"], motivo=motivo_skill(eleccion["reason"]),
+                      decidido_por="código")
         trace(state, "skill_selected", skill=skill["name"], version=skill["version"],
               reason=eleccion["reason"], candidates=eleccion["candidates"])
         trazar_eventos_skill(state)
@@ -366,7 +534,7 @@ def build_graph(deps: AgentDeps, checkpointer):
         )
         if not evaluo:
             declarations = [d for d in declarations if d["name"] not in _TOOLS_POST_EVALUACION]
-        if analisis_agotados(state):
+        if analisis_agotados(state) or not hay_algo_para_profundizar(state):
             declarations = [d for d in declarations if d["name"] != "analizar_vacante_profundo"]
         tools_skill = (state.get("datos") or {}).get("tools_skill")
         if tools_skill:
@@ -383,21 +551,27 @@ def build_graph(deps: AgentDeps, checkpointer):
             declarations=declarations,
             datos=state.get("datos", {}),
         )
+        modelo = getattr(deps.decider, "model", None)
+        inicio = time.perf_counter()
         try:
             resultado = deps.decider.decide(vista)
         except LLMError as exc:
             trace(state, "decision_error", error=str(exc)[:300], error_type=type(exc).__name__)
-            transitorio = isinstance(exc, TransientProviderError)
-            return {"stop_reason": "unrecoverable_error", "decision": None, "answer": (
-                "Gemini está con mucha demanda en este momento (no es un problema tuyo ni de tu pedido). "
-                "Probá de nuevo en un minuto." if transitorio else
-                "No pude continuar por una falla del modelo. Probá de nuevo en un momento.")}
+            return {"stop_reason": "cuota_agotada" if isinstance(exc, CuotaAgotadaError) else "unrecoverable_error",
+                    "decision": None, "answer": mensaje_para_el_usuario(exc)}
 
+        ms = round((time.perf_counter() - inicio) * 1000)
         decision = resultado.decision
+        # Quién decidió este paso: el modelo (Gemini) o, en la demo y los tests, un guion.
+        decidido_por = "modelo" if modelo else "guion"
         trace(state, "decision", step=state["step"] + 1, decision=sanitize_for_trace(decision.model_dump()),
               tools_visibles=[d["name"] for d in declarations], contexto=resumen_para_traza(contexto),
               input_tokens=resultado.input_tokens, output_tokens=resultado.output_tokens,
-              llamadas_ignoradas=resultado.llamadas_ignoradas)
+              llamadas_ignoradas=resultado.llamadas_ignoradas, modelo=modelo or "guion", ms=ms,
+              decidido_por=decidido_por)
+        emitir_evento("modelo", paso=state["step"] + 1, modelo=modelo or "guion", ms=ms,
+                      tokens_entrada=resultado.input_tokens, tokens_salida=resultado.output_tokens,
+                      tool=decision.tool_name if decision.action == "tool" else None, decidido_por=decidido_por)
         return {
             "decision": decision.model_dump(),
             "tools_visibles": [d["name"] for d in declarations],
@@ -450,14 +624,21 @@ def build_graph(deps: AgentDeps, checkpointer):
             return {"observaciones": state["observaciones"] + [obs], "pending_action": None,
                     "firmas": firmas + [firma]}
         emitir("tool", mensaje_de_tool(decision["tool_name"], decision["arguments"]), tool=decision["tool_name"])
+        emitir_evento("tool", tool=decision["tool_name"], fase="inicio", clase=_CLASE_DE_TOOL.get(decision["tool_name"]),
+                      argumentos=sanitize_for_trace(decision["arguments"]))
         result = deps.registry.run(
             ToolCall(tool_name=decision["tool_name"], arguments=decision["arguments"]),
             context=contexto_de_ejecucion(state),
             policy=deps.policy,
         )
         trazar_eventos_skill(state)
-        emitir("tool_resultado", _resumen_de_resultado(decision["tool_name"], result.ok, result.metadata),
-               tool=decision["tool_name"], ok=result.ok)
+        resumen = _resumen_de_resultado(decision["tool_name"], result.ok, result.metadata)
+        emitir("tool_resultado", resumen, tool=decision["tool_name"], ok=result.ok)
+        emitir_evento("tool", tool=decision["tool_name"], fase="fin", ok=result.ok, resumen=resumen,
+                      clase=_CLASE_DE_TOOL.get(decision["tool_name"]),
+                      ms=result.metadata.get("latency_ms"), error_code=result.metadata.get("error_code"),
+                      tokens_entrada=int(result.metadata.get("input_tokens", 0) or 0),
+                      tokens_salida=int(result.metadata.get("output_tokens", 0) or 0))
         obs = observacion(decision["tool_name"], result.ok, result.content, result.metadata)
         trace(state, "observation", tool=decision["tool_name"], ok=result.ok,
               arguments=sanitize_for_trace(decision["arguments"]), metadata=sanitize_for_trace(result.metadata))
@@ -499,7 +680,7 @@ def build_graph(deps: AgentDeps, checkpointer):
             rationale="Pedido explícito del usuario",
             risk_level="medium",
         )
-        trace(state, "human_decision", decision="approve", origin="explicit_request",
+        trace(state, "human_decision", decision="approve", origin="explicit_request", pausa="pedido_explicito",
               action_id=accion.action_id, proposal_version=accion.version, args_hash=accion.args_hash)
         return {"pending_action": accion.model_dump(), "resultado_hitl": "approved"}
 
@@ -521,7 +702,7 @@ def build_graph(deps: AgentDeps, checkpointer):
             outcome = apply_human_decision(accion, respuesta, editable_fields=set())
         except (DecisionMismatchError, ValidationError, ValueError) as exc:
             return {"hitl_error": str(exc)[:200], "resultado_hitl": "invalida"}
-        trace(state, "human_decision", decision=outcome.decision.decision, actor=outcome.decision.actor,
+        trace(state, "human_decision", decision=outcome.decision.decision, actor=outcome.decision.actor, pausa="aprobar_intencion",
               action_id=accion.action_id, proposal_version=accion.version, comment=outcome.decision.comment)
         return {"resultado_hitl": outcome.status, "hitl_error": None, "segmento_inicio": time.time(),
                 "datos": {**state.get("datos", {}), "comentario": outcome.decision.comment}}
@@ -615,7 +796,7 @@ def build_graph(deps: AgentDeps, checkpointer):
             outcome = apply_human_decision(accion, respuesta, editable_fields={"contenido"})
         except (DecisionMismatchError, ValidationError, ValueError) as exc:
             return {"hitl_error": str(exc)[:200], "resultado_hitl": "invalida"}
-        trace(state, "human_decision", decision=outcome.decision.decision, actor=outcome.decision.actor,
+        trace(state, "human_decision", decision=outcome.decision.decision, actor=outcome.decision.actor, pausa="revisar_cv",
               action_id=accion.action_id, proposal_version=accion.version, comment=outcome.decision.comment)
         diff = (
             diff_de_edicion(accion.args["contenido"], outcome.action.args["contenido"], accion.version)
@@ -685,18 +866,46 @@ def build_graph(deps: AgentDeps, checkpointer):
         if not answer and state.get("pedido_explicito") and observaciones:
             # En un pedido explícito, la respuesta es cómo terminó esa acción (incluido el motivo si falló).
             answer = observaciones[-1]["content"]
+        if not answer and stop_reason in _MOTIVO_DEL_CORTE:
+            evaluadas = resumen_de_evaluadas(observaciones, deps.repo.obtener_vacante)
+            answer = _MOTIVO_DEL_CORTE[stop_reason] + (
+                f"\n\n{evaluadas}" if evaluadas else " Todavía no había evaluado ninguna vacante: probá reformular el pedido.")
         if not answer:
-            answer = {
-                "max_steps": "Llegué al máximo de pasos de este pedido. Te dejo lo que encontré hasta acá.",
-                "budget": "Llegué al máximo de herramientas por pedido. Te dejo lo que encontré hasta acá.",
-                "timeout": "Se acabó el tiempo de este pedido. Te dejo lo que encontré hasta acá.",
-                "sin_progreso": "Me trabé repitiendo el mismo paso, así que corté acá. Probá reformular el pedido.",
-                "presupuesto_costo": "Llegué al costo máximo de este pedido. Te dejo lo que encontré hasta acá.",
-            }.get(stop_reason, "Listo.")
+            answer = "Listo."
         trace(state, "run_completed", stop_reason=stop_reason, steps=state.get("step", 0),
               tool_calls=state.get("tool_calls", 0), input_tokens=state.get("input_tokens", 0),
               output_tokens=state.get("output_tokens", 0), costo_usd=costo_del_pedido(state))
+        # Costo del pedido guardado con el run: el panel y la barra lateral lo leen sin releer la traza.
+        deps.repo.cerrar_run(state.get("run_id", "?"), input_tokens=state.get("input_tokens", 0),
+                             output_tokens=state.get("output_tokens", 0), costo_usd=costo_del_pedido(state),
+                             stop_reason=stop_reason)
         return {"answer": answer, "stop_reason": stop_reason}
+
+    def con_seguimiento(nombre: str, nodo):
+        """Envuelve un nodo para que cuente su ciclo de vida (como `node_started` de `agente_c13`).
+
+        Corriendo → hecho, o esperando (si pausa con `interrupt`, C11) o error. Cada cambio va en vivo
+        al panel y queda en la traza, así el grafo se puede redibujar después. Solo observa.
+        """
+        def envuelto(state: ScoutState):
+            trace(state, "node_started", node=nombre)
+            emitir_evento("nodo", nodo=nombre, estado="corriendo")
+            try:
+                salida = nodo(state)
+            except GraphInterrupt:
+                trace(state, "node_waiting", node=nombre)
+                emitir_evento("nodo", nodo=nombre, estado="esperando")
+                raise
+            except Exception as exc:
+                trace(state, "node_failed", node=nombre, error_type=type(exc).__name__)
+                emitir_evento("nodo", nodo=nombre, estado="error", error=type(exc).__name__)
+                raise
+            trace(state, "node_completed", node=nombre)
+            emitir_evento("nodo", nodo=nombre, estado="hecho")
+            return salida
+
+        envuelto.__name__ = nombre
+        return envuelto
 
     builder = StateGraph(ScoutState)
     for nombre, nodo in [
@@ -706,7 +915,7 @@ def build_graph(deps: AgentDeps, checkpointer):
         ("generar_cv", generar_cv), ("revisar_cv", revisar_cv), ("validar_edicion", validar_edicion_nodo),
         ("descartar_cv", descartar_cv), ("guardar_cv", guardar_cv), ("persistir", persistir),
     ]:
-        builder.add_node(nombre, nodo)
+        builder.add_node(nombre, con_seguimiento(nombre, nodo))
 
     builder.add_edge(START, "preparar")
     builder.add_conditional_edges("preparar", ruta_preparar, ["persistir", "pedido_explicito", "decidir"])

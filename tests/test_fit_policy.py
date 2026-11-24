@@ -67,6 +67,27 @@ def test_dato_faltante_no_es_restriccion():
     assert resultado.status == "FALTA_INFO"
     assert resultado.falta_info == ["sueldo"]
     assert resultado.restricciones_violadas == []
+    # Encaja (fit 85) y solo falta el sueldo: avanza con aviso (regla del 21/11, ver abajo).
+    assert resultado.recomendacion == "avanzar"
+
+
+# El sueldo no publicado no bloquea una vacante que encaja; modalidad o países faltantes sí.
+def test_solo_falta_sueldo_avanza_con_aviso():
+    sin_sueldo = {"sueldo_min": None, "sueldo_max": None, "moneda": None}
+    resultado = fit_policy.decidir(_vacante(**sin_sueldo), PREFS, _evaluacion(fit=80))
+    assert (resultado.status, resultado.recomendacion) == ("FALTA_INFO", "avanzar")
+    assert fit_policy.AVISO_SUELDO_NO_PUBLICADO in resultado.advertencias
+
+    # Sueldo y modalidad faltantes: la modalidad decide si puede postularse → revisar.
+    resultado = fit_policy.decidir(_vacante(**sin_sueldo, modalidad=None), PREFS, _evaluacion(fit=80))
+    assert resultado.recomendacion == "revisar"
+    assert fit_policy.AVISO_SUELDO_NO_PUBLICADO not in resultado.advertencias
+
+    # Encaje medio sin sueldo: sigue en revisar (la regla no sube el encaje, solo no bloquea).
+    assert fit_policy.decidir(_vacante(**sin_sueldo), PREFS, _evaluacion(fit=60)).recomendacion == "revisar"
+
+    # Confianza baja: revisar, aunque solo falte el sueldo.
+    resultado = fit_policy.decidir(_vacante(**sin_sueldo), PREFS, _evaluacion(fit=85, confianza=0.4))
     assert resultado.recomendacion == "revisar"
 
 

@@ -25,3 +25,6 @@ env/
 
 # Sistema
 .DS_Store
+
+# Secretos de Streamlit (nunca al repo).
+.streamlit/secrets.toml

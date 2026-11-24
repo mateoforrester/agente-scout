@@ -161,3 +161,89 @@ def test_prefiltro_por_modalidad_y_sueldo_conocidos(tmp_path):
     sin_sueldo = next(v for v in vacantes.values() if v.sueldo_min is None and v.sueldo_max is None and not v.cerrada
                       and v.modalidad in (None, "remoto") and (v.paises_elegibles is None or "AR" in v.paises_elegibles))
     assert modulo.motivo_de_descarte(sin_sueldo, palabras_perfil=set(), prefs=con_minimo, rechazada=False) is None
+
+
+# Búsqueda con frase larga y 0 resultados: la tool le sugiere al agente usar pocas palabras clave
+# (verificado en vivo el 20/11: Get on Board da 0 con 8 palabras y 42-50 con "data engineer").
+def test_pista_cuando_la_consulta_larga_no_trae_nada(tmp_path):
+    # Una fuente que responde bien pero sin vacantes (como Get on Board con una frase larga).
+    larga = _ejecutar(tmp_path, [FuenteEspia(nombre="getonboard", idioma="es")],
+                      consulta="Senior Software Developer Data Engineer ETL Python SQL")
+    assert larga.ok and larga.metadata["vacante_ids"] == []
+    assert "1 a 3 palabras clave" in larga.content
+    corta = _ejecutar(tmp_path / "otra", [FuenteEspia(nombre="getonboard", idioma="es")], consulta="data engineer")
+    assert "palabras clave" not in corta.content  # sin resultados, pero ya es corta: no hay pista
+
+
+# La selección para evaluar alterna fuentes: una fuente con fechas más nuevas no llena los 10
+# lugares (prueba real del 20/11: Himalayas dejaba afuera a Get on Board, la de LatAm).
+def test_la_seleccion_alterna_fuentes():
+    from datetime import timedelta
+
+    from scout.schemas import Vacante
+    from scout.tools.buscar_vacantes import _alternar_fuentes
+
+    def vacante(fuente, n, horas):
+        return Vacante(id=f"{fuente}:{n}", fuente=fuente, titulo=f"Data Engineer {n}", empresa="Ficticia",
+                       descripcion="Python y SQL. " * 5, publicada_en=AHORA - timedelta(hours=horas))
+
+    nuevas = [vacante("himalayas", i, i) for i in range(12)]          # todas más recientes
+    viejas = [vacante("getonboard", i, 100 + i) for i in range(12)]
+    orden = sorted(nuevas + viejas, key=lambda v: v.publicada_en, reverse=True)
+    primeras = [v.fuente for v in _alternar_fuentes(orden)[:10]]
+    assert primeras.count("getonboard") == 5 and primeras.count("himalayas") == 5
+    assert [v.id for v in _alternar_fuentes(orden) if v.fuente == "himalayas"][:3] == ["himalayas:0", "himalayas:1", "himalayas:2"]
+
+
+class FuenteFija:
+    """Fuente falsa que devuelve siempre las mismas vacantes."""
+
+    def __init__(self, vacantes, nombre="getonboard"):
+        self.nombre, self.idioma_consulta, self.vacantes = nombre, "es", vacantes
+
+    def buscar(self, consulta, *, max_resultados):
+        return ResultadoFuente(fuente=self.nombre, ok=True, status="success", vacantes=self.vacantes)
+
+    def close(self):
+        pass
+
+
+def _doce_vacantes():
+    """11 nuevas que apenas se relacionan y 1 de hace 5 días que es justo el perfil."""
+    from datetime import timedelta
+
+    from scout.schemas import Vacante
+
+    flojas = [Vacante(id=f"getonboard:{i}", fuente="getonboard", titulo=f"Analista de datos {i}", empresa="Ficticia",
+                      descripcion="Reportes en Excel; se valora algo de Python. " * 3,
+                      publicada_en=AHORA - timedelta(hours=i + 1)) for i in range(11)]
+    justa = Vacante(id="getonboard:justa", fuente="getonboard", titulo="Backend Developer Python FastAPI",
+                    empresa="Ficticia", descripcion="APIs con Python, FastAPI y Django. " * 3,
+                    publicada_en=AHORA - timedelta(days=5))
+    return flojas + [justa]
+
+
+# Con más de 10 que cumplen, se evalúan primero las más parecidas, no las más nuevas
+# (prueba real del 21/11: elegía las 10 más recientes). Las que quedan afuera se informan.
+def test_elige_por_parecido_e_informa_pendientes(tmp_path):
+    resultado = _ejecutar(tmp_path, [FuenteFija(_doce_vacantes())])
+    seleccion, pendientes = resultado.metadata["vacante_ids"], resultado.metadata["pendientes_ids"]
+    assert seleccion[0] == "getonboard:justa"
+    assert len(seleccion) == 10 and len(pendientes) == 2 and resultado.metadata["pendientes"] == 2
+    assert not set(seleccion) & set(pendientes)
+    assert "Quedan 2 sin evaluar" in resultado.content and pendientes[0] in resultado.content
+
+
+# Una búsqueda igual pone primero las que todavía no se evaluaron: no vuelve a elegir las mismas 10.
+def test_segunda_busqueda_prioriza_las_no_evaluadas(tmp_path):
+    from scout.schemas import EvaluacionFit, ResultadoFit
+
+    repo = VacancyRepo(tmp_path / "vacancies.sqlite")
+    primera = _ejecutar(tmp_path, [FuenteFija(_doce_vacantes())], repo=repo)
+    for vid in primera.metadata["vacante_ids"]:
+        repo.guardar_evaluacion("user-1", ResultadoFit(
+            vacante_id=vid, status="EVALUADA", recomendacion="revisar",
+            evaluacion=EvaluacionFit(fit=60, justificacion="Encaje medio.", confianza=0.8)))
+    segunda = _ejecutar(tmp_path, [FuenteFija(_doce_vacantes())], repo=repo)
+    assert segunda.metadata["vacante_ids"][:2] == primera.metadata["pendientes_ids"]
+    assert len(segunda.metadata["pendientes_ids"]) == 2

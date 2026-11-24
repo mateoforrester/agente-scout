@@ -17,22 +17,46 @@ a la UI cómo dibujarlos:
 El `content` de cada mensaje es texto legible: es lo que el agente ve como conversación previa
 (C10 p20), así entiende "sí, adaptame el CV para esa". Lo que el agente hizo se lee de la traza
 del run (el event log, C11 p7): no se duplica estado.
+
+Lo que pasa **por fuera del agente** (leer el CV, confirmar el perfil, pegar una vacante) también
+queda en la traza, como una "operación" con su propio id, sus tokens y su costo (`_operacion`).
+Solo números y resultados: nunca el texto del CV, de la vacante ni datos personales (C3, C9 p14).
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 import tempfile
+import time
 from typing import Any, Callable
+import uuid
 
 from .agent import ScoutAgent
 from .feedback import PreferenciaPropuesta, confirmar_preferencia, proponer_preferencia
 from .hitl import HumanDecision, ProposedAction, decision_for
+from .llm.errors import LLMError, mensaje_para_el_usuario
 from .llm.providers import correr_async
+from .observability import costo_usd
+from .pii import NOMBRES
 from .onboarding import CVIlegibleError, diferencias_de_perfil, extraer_perfil, leer_cv
 from .schemas import Feedback, Perfil, Preferencias, Vacante
 from .tools import ExecutionContext, ToolCall, ToolPolicy
-from .vacante_manual import extraer_vacante
+from .vacante_manual import extraer_vacante_con_uso
+
+
+def _cantidad(n: int, singular: str, plural: str) -> str:
+    return f"{n} {singular if n == 1 else plural}"
+
+
+def _ms_desde(inicio: float) -> int:
+    return round((time.perf_counter() - inicio) * 1000)
+
+
+def _conteo_del_perfil(perfil: Perfil) -> dict[str, int]:
+    """Cuántos ítems tiene el perfil, sin su contenido (lo único del perfil que va a la traza)."""
+    return {"habilidades": len(perfil.skills), "experiencias": len(perfil.experiencias),
+            "educacion": len(perfil.educacion), "certificaciones": len(perfil.certificaciones),
+            "idiomas": len(perfil.idiomas)}
 
 
 class Conversacion:
@@ -58,6 +82,25 @@ class Conversacion:
                tipo: str = "texto", datos: dict | None = None) -> None:
         self.repo.guardar_mensaje(self.user_id, role, content, run_id=run_id, tipo=tipo, datos=datos,
                                   conv_id=self.conv_id)
+
+    def _operacion(self, tipo: str, descripcion: str, evento: str, resultado: str, *, input_tokens: int = 0,
+                   output_tokens: int = 0, **datos: Any) -> str:
+        """Traza una operación fuera del agente y guarda su costo (se suma al de la conversación).
+
+        El `op_id` hace de `run_id` en la traza: así "Borrar esta conversación" y "Borrar todo" se
+        llevan también estos eventos. `datos` son solo conteos y resultados, nunca contenido.
+        """
+        settings = self.agente.settings
+        costo = costo_usd(input_tokens, output_tokens, input_usd_per_million=settings.input_usd_per_million,
+                          output_usd_per_million=settings.output_usd_per_million)
+        op_id = f"op-{uuid.uuid4().hex[:12]}"
+        self.agente.traces.append(run_id=op_id, session_id=self.conv_id or self.user_id, event=evento, payload={
+            "resultado": resultado, "input_tokens": input_tokens, "output_tokens": output_tokens,
+            "costo_usd": costo, **datos})
+        self.repo.registrar_operacion(self.user_id, op_id, conv_id=self.conv_id, tipo=tipo, descripcion=descripcion,
+                                      resultado=resultado, input_tokens=input_tokens, output_tokens=output_tokens,
+                                      costo_usd=costo)
+        return op_id
 
 
     def activo(self, mensaje: dict) -> dict | None:
@@ -88,29 +131,49 @@ class Conversacion:
 
     # -- perfil: CV adjunto → borrador → confirmación (Write Gate, C10) ----------
 
-    def cargar_cv(self, nombre: str, contenido: bytes) -> None:
+    def cargar_cv(self, nombre: str, contenido: bytes) -> str:
         """CV adjunto en el chat: se lee, se ocultan los datos personales y se extrae un borrador.
 
         El borrador no se guarda en la memoria: se muestra como formulario en el chat y se
         persiste recién cuando el usuario lo confirma.
+
+        Returns:
+            Cómo terminó: "ok", "ilegible" (archivo sin texto) o "error" (el modelo no respondió).
         """
         self._decir(f"📎 {nombre}", role="user", tipo="decision")
         if self.conv_id:
             self.repo.titular_conversacion(self.conv_id, "Carga del CV")
+        inicio = time.perf_counter()
+        formato = Path(nombre).suffix.lower().lstrip(".")  # el nombre del archivo no se traza: suele tener el tuyo
         with tempfile.NamedTemporaryFile(suffix=Path(nombre).suffix.lower()) as tmp:
             tmp.write(contenido)
             tmp.flush()
             try:
                 texto = leer_cv(tmp.name)
             except CVIlegibleError as exc:
+                self._operacion("cv", "Carga del CV", "cv_procesado", "ilegible", formato=formato,
+                                ms=_ms_desde(inicio))
                 self._decir(str(exc))
-                return
+                return "ilegible"
         provider = self.agente.provider
-        resultado = correr_async(extraer_perfil(provider, texto), provider)
-        ocultos = ", ".join(resultado.datos_personales_ocultados) or "ninguno"
-        self._borrador(resultado.perfil, f"Leí tu CV. Antes de mandarlo a Gemini oculté estos datos personales: "
+        try:
+            resultado = correr_async(extraer_perfil(provider, texto), provider)
+        except LLMError as exc:
+            # Antes era un error 500 y el 📎 quedaba en el chat sin respuesta (revisión del 24/11).
+            self._operacion("cv", "Carga del CV", "cv_procesado", "error", formato=formato, ms=_ms_desde(inicio),
+                            error_type=type(exc).__name__)
+            self._decir(f"No pude leer tu CV con el modelo. {mensaje_para_el_usuario(exc)}")
+            return "error"
+        perfil = resultado.perfil
+        self._operacion("cv", "Carga del CV", "cv_procesado", "ok", formato=formato, ms=_ms_desde(inicio),
+                        input_tokens=resultado.input_tokens, output_tokens=resultado.output_tokens,
+                        datos_ocultados=resultado.datos_personales_ocultados, **_conteo_del_perfil(perfil),
+                        avisos=len(resultado.advertencias))
+        ocultos = ", ".join(NOMBRES.get(k, k) for k in resultado.datos_personales_ocultados) or "ninguno"
+        self._borrador(perfil, f"Leí tu CV. Antes de mandarlo a Gemini oculté estos datos personales: "
                        f"{ocultos}. Esto es lo que entendí: **revisalo, completá lo que falta y confirmá**.",
                        avisos=resultado.advertencias)
+        return "ok"
 
     def editar_perfil(self, motivo: str | None = None) -> None:
         """Muestra el perfil confirmado como formulario en el chat (editar o reconfirmar preferencias)."""
@@ -130,6 +193,11 @@ class Conversacion:
         """El usuario confirmó el formulario: recién ahora se escribe en la memoria."""
         self.agente.memory.guardar_perfil(perfil)
         self.agente.memory.guardar_preferencias(preferencias)
+        # Qué se escribió en la memoria, sin el contenido: cuántos ítems y qué preferencias se cargaron.
+        es_edicion = bool((mensaje.get("datos") or {}).get("es_actual"))
+        self._operacion("perfil", "Perfil confirmado", "perfil_confirmado", "ok",
+                        desde="edicion" if es_edicion else "borrador", **_conteo_del_perfil(perfil),
+                        preferencias=sorted(k for k, v in preferencias.model_dump(exclude_none=True).items() if v))
         self._decir("✅ Confirmé mi perfil", role="user", tipo="decision")
         self.repo.guardar_mensaje(self.user_id, "assistant", "", tipo="respondida", datos={"mensaje_id": mensaje["id"]},
                                   conv_id=self.conv_id)
@@ -176,14 +244,30 @@ class Conversacion:
         self._publicar(respuesta, desde=0)
         return respuesta
 
-    def pegar_vacante(self, texto: str, url: str | None = None) -> Vacante:
+    def pegar_vacante(self, texto: str, url: str | None = None) -> Vacante | None:
         """Vacante pegada a mano: se registra, se evalúa y se muestra como tarjeta en el chat."""
         provider = self.agente.provider
-        vacante = correr_async(extraer_vacante(provider, texto, url=url), provider)
+        inicio = time.perf_counter()
+        try:
+            vacante, tokens_in, tokens_out = correr_async(extraer_vacante_con_uso(provider, texto, url=url), provider)
+        except LLMError as exc:
+            # Antes era un error 500 sin ningún mensaje en el chat (revisión del 24/11).
+            self._operacion("vacante", "Vacante pegada", "vacante_pegada", "error", ms=_ms_desde(inicio),
+                            error_type=type(exc).__name__)
+            self._decir("Pegué una vacante", role="user", tipo="decision")
+            self._decir(f"No pude leer la vacante con el modelo. {mensaje_para_el_usuario(exc)}")
+            return None
         self.repo.guardar_vacante(vacante)
         self._decir(f"Pegué una vacante: {vacante.titulo}", role="user", tipo="decision")
-        self.agente.registry.run(ToolCall(tool_name="evaluar_fit", arguments={"vacante_ids": [vacante.id]}),
-                                 context=ExecutionContext(user_id=self.user_id), policy=ToolPolicy())
+        salida = self.agente.registry.run(ToolCall(tool_name="evaluar_fit", arguments={"vacante_ids": [vacante.id]}),
+                                          context=ExecutionContext(user_id=self.user_id), policy=ToolPolicy())
+        evaluacion = ((salida.metadata or {}).get("resultados") or [{}])[0]
+        self._operacion(
+            "vacante", f"Vacante pegada: {vacante.titulo}", "vacante_pegada", "ok" if salida.ok else "error_evaluacion",
+            ms=_ms_desde(inicio), vacante_id=vacante.id,
+            input_tokens=tokens_in + int(salida.metadata.get("input_tokens", 0) or 0),
+            output_tokens=tokens_out + int(salida.metadata.get("output_tokens", 0) or 0),
+            evaluacion={k: evaluacion.get(k) for k in ("status", "fit", "recomendacion", "reutilizada")})
         self._mensaje_de_vacantes([vacante.id], [], encabezado="La evalué contra tu perfil:")
         return vacante
 
@@ -196,7 +280,12 @@ class Conversacion:
         evaluacion = self.repo.ultima_evaluacion(self.user_id, vacante.id)
         sector = evaluacion.evaluacion.sector if evaluacion and evaluacion.evaluacion else None
         propuesta = proponer_preferencia(feedback, vacante, self.agente.memory.cargar_preferencias(), sector=sector)
+        # El motivo es texto libre del usuario: a la traza va solo si lo hubo, no qué dice.
+        self._operacion("feedback", "Feedback", "feedback", "ok", vacante_id=vacante.id, interes=interes,
+                        con_motivo=bool(motivo))
         if propuesta:
+            self._operacion("preferencia", "Preferencia propuesta", "preference_proposed", "ok",
+                            campo=propuesta.campo)
             self._decir(propuesta.pregunta, tipo="pregunta_preferencia", datos=propuesta.model_dump())
         else:
             self._decir("¡Gracias! Lo tengo en cuenta." + ("" if interes else " No te la vuelvo a proponer."))
@@ -208,6 +297,9 @@ class Conversacion:
         if acepta:
             confirmar_preferencia(self.agente.memory, propuesta)
             self._decir("Guardé la preferencia: la voy a tener en cuenta en las próximas búsquedas.")
+        # Solo el campo (modalidad, sector…): el valor puede ser algo personal, como el sueldo.
+        self._operacion("preferencia", "Preferencia guardada" if acepta else "Preferencia no guardada",
+                        "preference_saved" if acepta else "preference_declined", "ok", campo=propuesta.campo)
         # El mensaje queda respondido: se marca para no volver a mostrar los botones.
         self.repo.guardar_mensaje(self.user_id, "assistant", "", tipo="respondida", datos={"mensaje_id": mensaje["id"]},
                                   conv_id=self.conv_id)
@@ -274,9 +366,11 @@ class Conversacion:
                           f"{r.recomendacion})")
         recomendadas = sum(1 for r in resultados if r.recomendacion == "avanzar")
         reutilizadas = {vid for vid in (reutilizadas or set()) if vid in ids}
-        conocidas = (f" {len(reutilizadas)} ya las habías visto y no cambiaron: no las volví a evaluar."
+        conocidas = ((" 1 ya la habías visto y no cambió: no la volví a evaluar." if len(reutilizadas) == 1 else
+                      f" {len(reutilizadas)} ya las habías visto y no cambiaron: no las volví a evaluar.")
                      if reutilizadas else "")
-        titulo = encabezado or f"Encontré {len(resultados)} vacantes ({recomendadas} recomendadas).{conocidas}"
+        titulo = encabezado or (f"Encontré {_cantidad(len(resultados), 'vacante', 'vacantes')} "
+                                f"({_cantidad(recomendadas, 'recomendada', 'recomendadas')}).{conocidas}")
         texto = titulo + (" " + "; ".join(lineas) + "." if lineas else "")
         self._decir(texto, run_id=run_id, tipo="vacantes",
                     datos={"encabezado": titulo, "ids": [r.vacante_id for r in resultados], "descartadas": descartadas,
