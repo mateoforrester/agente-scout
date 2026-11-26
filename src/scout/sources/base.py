@@ -237,7 +237,10 @@ def html_a_texto(valor: str | None) -> str:
     """Convierte la descripción HTML de una vacante en texto plano legible."""
     if not valor:
         return ""
-    texto = re.sub(r"<\s*(br|/p|/li|/h\d)\s*/?>", "\n", valor, flags=re.IGNORECASE)
+    # Estilos, scripts y dibujos no son texto del aviso: en una página completa ocupan miles de
+    # caracteres antes del contenido.
+    texto = re.sub(r"<(style|script|noscript|svg)\b.*?</\1\s*>", " ", valor, flags=re.IGNORECASE | re.DOTALL)
+    texto = re.sub(r"<\s*(br|/p|/li|/h\d)\s*/?>", "\n", texto, flags=re.IGNORECASE)
     texto = re.sub(r"<[^>]+>", " ", texto)
     texto = html.unescape(texto)
     texto = re.sub(r"[ \t\xa0]+", " ", texto)

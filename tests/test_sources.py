@@ -159,6 +159,19 @@ def test_helpers_de_texto():
     assert detectar_idioma("Python FastAPI") is None
 
 
+# Una página completa trae CSS y JavaScript antes del aviso: si quedaran en el texto, el
+# recorte que se le pasa al modelo tendría solo código y nunca llegaría al aviso.
+def test_html_a_texto_descarta_estilos_y_scripts():
+    pagina = (
+        "<html><head><title>Analista</title><style>:root{--azul:#00f} body{margin:0}</style>"
+        "<script>window.dataLayer=[];</script></head><body><noscript>activá JS</noscript>"
+        "<svg><path d='M0 0'/></svg><p>Sueldo: $2.500.000</p></body></html>"
+    )
+    texto = html_a_texto(pagina)
+    assert "Sueldo: $2.500.000" in texto
+    assert "--azul" not in texto and "dataLayer" not in texto and "activá JS" not in texto
+
+
 # El fixture offline filtra por palabras y puede simular una fuente caída (red team).
 def test_fixture_source():
     resultado = FixtureSource().buscar("python")
