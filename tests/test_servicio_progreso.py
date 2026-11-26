@@ -1,4 +1,4 @@
-"""Servicio sin HTTP (C14 "Comprobación 2"), progreso en vivo y mínimo privilegio por skill."""
+"""Servicio sin HTTP, progreso en vivo y mínimo privilegio por skill."""
 
 from datetime import datetime, timedelta, timezone
 import json
@@ -9,7 +9,7 @@ from scout.agent import AgentDecision, ScoutAgent, ScriptedDecider
 from scout.app_factory import AgenteArmado
 from scout.config import ScoutSettings
 from scout.demo import perfil_demo, proveedor_demo
-from scout.hitl import DecisionMismatchError, HumanDecision
+from scout.agent.hitl import DecisionMismatchError, HumanDecision
 from scout.schemas import Preferencias
 from scout.servicio import ScoutService, TransicionInvalidaError
 from scout.sources import FixtureSource
@@ -31,7 +31,7 @@ def _decision(pendiente: dict, decision: str, **extra) -> HumanDecision:
 
 
 # La capacidad funciona sin API: el servicio se usa desde Python y el estado sobrevive a un
-# servicio nuevo sobre la misma carpeta (C14 Comprobaciones 2 y 3).
+# servicio nuevo sobre la misma carpeta.
 def test_servicio_sin_http_y_persistencia(tmp_path):
     servicio = ScoutService(armado=AgenteArmado(_agente(tmp_path), False, False))
     conv = servicio.crear_conversacion()["conv_id"]
@@ -77,7 +77,7 @@ def test_emitir_fuera_del_grafo():
     emitir("prueba", "no pasa nada")
 
 
-# Mínimo privilegio por skill (como `allowed_tools` del agente de referencia de C13): con la
+# Mínimo privilegio por skill: con la
 # skill `adaptacion-cv`, buscar vacantes no está disponible y no se ejecuta.
 def test_la_skill_limita_las_tools(tmp_path):
     decider = ScriptedDecider([
@@ -97,7 +97,7 @@ def test_la_skill_limita_las_tools(tmp_path):
     assert "fuentes" not in bloqueada["payload"]["metadata"]  # no se consultó ninguna fuente
 
 
-# Las vacantes de ejemplo no "vencen": la más nueva siempre es de ayer (bug real del 16/11).
+# Las vacantes de ejemplo no "vencen": la más nueva siempre es de ayer.
 def test_fixture_con_fechas_relativas():
     vacantes = FixtureSource().buscar("", max_resultados=50).vacantes
     mas_nueva = max(v.publicada_en for v in vacantes)

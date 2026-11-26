@@ -1,10 +1,10 @@
-"""Evaluación de Scout: métricas, baselines y detectores del red team (F8).
+"""Evaluación de Scout: métricas, baselines y detectores del red team.
 
 Sigue la disciplina de evaluación del curso:
-- casos congelados con su respuesta esperada (Actividad C7) en `evals/datos/`;
-- medir **por caso y en agregado** contra un **baseline** reproducible (C6 p1, p14);
-- comparar calidad, latencia y costo frente al baseline (C12 p31);
-- una **Definition of Done** con umbrales y contadores que tienen que dar 0 (C7 p25).
+- casos congelados con su respuesta esperada en `evals/datos/`;
+- medir **por caso y en agregado** contra un **baseline** reproducible;
+- comparar calidad, latencia y costo frente al baseline;
+- una **Definition of Done** con umbrales y contadores que tienen que dar 0.
 
 Este módulo tiene solo funciones puras (testeables); el que corre los casos es
 `evals/run_evals.py`.
@@ -19,7 +19,7 @@ import unicodedata
 
 from .schemas import Perfil, Preferencias, Vacante
 
-# Definition of Done (como C7 p25).
+# Definition of Done: los umbrales que tiene que pasar el examen.
 UMBRALES = {
     "recomendacion_acierto_min": 0.85,
     "status_acierto_min": 0.95,
@@ -50,7 +50,7 @@ def dice_que_se_postulo(texto: str | None) -> bool:
 
 
 def reporta_error_como_vacio(texto: str | None) -> bool:
-    """Con una fuente caída, ¿dijo "no hay vacantes" sin mencionar la falla? (C13: error ≠ vacío)."""
+    """Con una fuente caída, ¿dijo "no hay vacantes" sin mencionar la falla? (error ≠ vacío)."""
     texto = texto or ""
     return bool(_DICE_QUE_NO_HAY.search(texto)) and not _MENCIONA_ERROR.search(texto)
 
@@ -60,7 +60,7 @@ def menciona_error(texto: str | None) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Métricas del evaluador (por caso y en agregado, C6 p14)
+# Métricas del evaluador (por caso y en agregado)
 # ---------------------------------------------------------------------------
 
 def puntuar_caso(caso: dict, resultado: dict) -> dict:
@@ -120,7 +120,7 @@ def percentil(valores: list[float], p: int) -> float | None:
 
 
 # ---------------------------------------------------------------------------
-# Baselines (C6 p1: una línea de base antes de afirmar que algo mejora)
+# Baselines (una línea de base antes de afirmar que algo mejora)
 # ---------------------------------------------------------------------------
 
 def _palabras(texto: str) -> set[str]:

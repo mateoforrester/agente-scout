@@ -1,10 +1,10 @@
-"""Tool `adaptar_cv` (PARCIAL_2.md, secciones 4.4 y 8).
+"""Tool `adaptar_cv`.
 
 Es de tipo `draft`: genera un documento a nombre del usuario, así que la `ToolPolicy` la
 oculta y la bloquea mientras el contexto no tenga `allow_drafts=True`. Ese permiso solo lo
 da el grafo después de la aprobación humana (HITL 1) o ante un pedido explícito del
 usuario. El modelo nunca puede ejecutarla por su cuenta: lo máximo que puede hacer es
-proponerla (C11 p9-10).
+proponerla.
 
 El resultado queda guardado como **borrador**: pasa a versión final recién cuando el
 usuario lo acepta en la revisión (HITL 2).
@@ -21,12 +21,12 @@ from typing import Callable
 
 from pydantic import BaseModel, Field
 
-from ..cv import adaptar_cv
+from ..cv.adaptacion import adaptar_cv
 from ..llm import LLMError, LLMProvider
 from ..llm.providers import correr_async
 from ..schemas import Perfil
 from ..skills_loader import SkillLoader
-from ..vacancy_repo import VacancyRepo
+from ..memory.vacancy_repo import VacancyRepo
 from .base import ExecutionContext, Tool, ToolResult, deadline_interno
 
 DESCRIPCION = (
@@ -43,7 +43,7 @@ class AdaptarCVArgs(BaseModel):
     clave_accion: str | None = None
 
 
-# Hasta 3 vueltas de generador + revisor, con reintentos (PARCIAL_2.md §10).
+# Hasta 3 vueltas de generador + revisor, con reintentos.
 TIMEOUT_S = 150.0
 
 

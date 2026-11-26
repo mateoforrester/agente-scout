@@ -2,7 +2,7 @@
 
 Basado en `AgentDecision` del Agent Loop de la Clase 9: en cada vuelta el modelo propone
 **una** cosa, usar una tool o terminar. La decisión es un dato que la aplicación valida,
-no una acción ejecutada (C9 p5-6).
+no una acción ejecutada.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ class AgentDecision(BaseModel):
     tool_name: str | None = None
     arguments: dict[str, Any] = Field(default_factory=dict)
     final_answer: str | None = None
-    # Por qué lo decidió: queda en la traza para auditar el razonamiento (C9 p14).
+    # Por qué lo decidió: queda en la traza para auditar el razonamiento.
     razon: str | None = None
 
     @model_validator(mode="after")

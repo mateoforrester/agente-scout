@@ -1,14 +1,14 @@
 """Generación con salida estructurada validada y reparación acotada.
 
 Basado en el patrón `classify_with_retry` de la Clase 2 (`reliability.py`):
-1. Se pide JSON con la forma de un modelo Pydantic (structured output nativo, C2 p15).
+1. Se pide JSON con la forma de un modelo Pydantic (structured output nativo).
 2. La respuesta se valida con `model_validate_json`.
-3. Si no valida, se reintenta **una vez** pidiendo corregir solo esos errores (C2 p25-26).
+3. Si no valida, se reintenta **una vez** pidiendo corregir solo esos errores.
 4. Si sigue inválida, se informa como error: nunca se inventa un resultado.
 
 Los errores transitorios del proveedor los reintenta `generate_with_resilience`; la
 reparación acá es por forma inválida. Son dos problemas distintos y cada uno se reintenta
-en una sola capa (C12 p18).
+en una sola capa.
 """
 
 from __future__ import annotations

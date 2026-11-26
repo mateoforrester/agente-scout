@@ -1,9 +1,9 @@
 """Inspección de lo que hace Scout: traza, state, memoria y contexto en forma legible.
 
-Lo usan el panel "🔍 Qué está haciendo Scout" de la interfaz y `scripts/inspeccionar.py`.
-Solo lee: la traza JSONL (event log, C11 p7), el checkpoint del pedido (State, C11 p5),
-la memoria confirmada (C10) y el uso del contexto que registra cada decisión (DoD de C10:
-poder inspeccionar qué entró al contexto). Los datos de contacto nunca se muestran.
+Lo usa el panel "Actividad del agente" de la interfaz (a través de la API).
+Solo lee: la traza JSONL (event log), el checkpoint del pedido (State), la memoria confirmada y
+el uso del contexto que registra cada decisión, para poder ver qué entró al contexto. Los datos
+de contacto nunca se muestran.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from typing import Any
 
 from .agent.progreso import motivo_skill
 from .observability import costo_usd
-from .pii import NOMBRES
+from .cv.pii import NOMBRES
 
 
 def ultimo_run(repo, user_id: str, conv_id: str | None = None) -> str | None:
@@ -138,7 +138,7 @@ def _detalle_de_operacion(nombre: str, p: dict) -> str:
     return f'extrajo la vacante y la evaluó con evaluar_fit: {evaluacion} · {_uso(p)}'
 
 
-# Quién protagoniza cada evento (la columna "actor" de la traza en vivo, como R-A y el laboratorio de C13).
+# Quién protagoniza cada evento (la columna "actor" de la traza en vivo).
 _ACTOR = {
     "run_started": "pedido", "run_completed": "pedido", "skill_selected": "código", "skill_body_load": "skill",
     "skill_resource_load": "skill", "approval_requested": "agente", "human_decision": "vos",
@@ -201,7 +201,7 @@ _ESTADO_DE_EVENTO = {"node_started": "corriendo", "node_completed": "hecho", "no
 
 
 def estado_del_grafo(eventos: list[dict], *, nodos: list[str], proximos: list[str] | None = None) -> dict:
-    """Color de cada nodo del grafo según lo que pasó (leyenda del laboratorio de C13).
+    """Color de cada nodo del grafo según lo que pasó (azul, verde, ámbar, rojo o gris).
 
     Returns:
         `{"nodos": {nombre: corriendo|hecho|esperando|error|sin_ejecutar}, "aristas": [[a, b], ...]}`;
@@ -236,25 +236,6 @@ def llamadas_al_modelo(eventos: list[dict]) -> list[dict]:
          "tokens_entrada": p.get("input_tokens", 0), "tokens_salida": p.get("output_tokens", 0), "ms": p.get("ms")}
         for p in (e["payload"] for e in eventos if e["event"] == "decision")
     ]
-
-
-# Clases del curso que se ven en un pedido (los chips del laboratorio de C13).
-CLASES = ("C9 Tools", "C10 Skills y memoria", "C11 HITL", "C12 Generador–Revisor", "C13 Fuentes", "C14 API")
-
-
-def clases_en_uso(eventos: list[dict]) -> dict[str, bool]:
-    """Qué conceptos del curso se usaron de verdad en este pedido (los chips se iluminan)."""
-    nombres = [e["event"] for e in eventos]
-    tools = {e["payload"].get("tool") for e in eventos if e["event"] == "observation"}
-    return {
-        "C9 Tools": bool(tools),
-        "C10 Skills y memoria": "skill_selected" in nombres,
-        "C11 HITL": any(n in nombres for n in ("approval_requested", "node_waiting", "human_decision")),
-        "C12 Generador–Revisor": "cv_generated" in nombres or any(
-            e["event"] == "execution_started" and e["payload"].get("tool") == "adaptar_cv" for e in eventos),
-        "C13 Fuentes": "buscar_vacantes" in tools,
-        "C14 API": True,  # todo pedido de la interfaz pasa por la API
-    }
 
 
 def decidido_por(eventos: list[dict]) -> list[dict]:

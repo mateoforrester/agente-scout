@@ -20,7 +20,7 @@ def construir_dot(arquitectura: dict, estado_nodos: dict[str, str] | None = None
         arquitectura: `{"nodos": [...], "aristas": [{"origen", "destino", "condicional"}], "nodos_info": {...}}`.
         estado_nodos: `{nodo: corriendo|hecho|esperando|error|sin_ejecutar}` (lo que no está: sin_ejecutar).
         aristas_recorridas: Pares `[origen, destino]` que se recorrieron en el pedido.
-        seleccionado: Nodo elegido en el panel (borde violeta, como en el laboratorio de C13).
+        seleccionado: Nodo elegido en el panel (borde violeta).
     """
     estado_nodos = estado_nodos or {}
     recorridas = {tuple(a) for a in (aristas_recorridas or [])}

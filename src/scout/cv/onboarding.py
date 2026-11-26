@@ -1,17 +1,17 @@
 """Onboarding: del archivo del CV a un `Perfil` **borrador** para que el usuario lo confirme.
 
-Pasos (PARCIAL_2.md, sección 2):
+Pasos:
 1. `leer_cv`: PDF o DOCX → texto. Un PDF escaneado (solo imagen) o un archivo vacío se
    rechaza pidiendo otro archivo: OCR queda fuera de alcance.
 2. `extraer_perfil`:
-   - Minimiza datos personales antes del modelo (`pii.enmascarar`, C4 p5 y C10 p20).
-   - El CV va delimitado como contenido no confiable (C2 p18-21).
-   - Salida estructurada validada y reparada una vez (C2 p15, p25-26).
+   - Minimiza datos personales antes del modelo (`pii.enmascarar`).
+   - El CV va delimitado como contenido no confiable.
+   - Salida estructurada validada y reparada una vez.
    - El código asigna los ids (`Perfil.con_ids`) y arma el contacto con lo que encontró la
      máscara, sin pasar por el modelo.
 
 El resultado es un borrador: la memoria solo lo guarda cuando el usuario lo confirma en el
-formulario (Write Gate, C10). Una inferencia del modelo nunca pisa un dato confirmado.
+formulario (Write Gate). Una inferencia del modelo nunca pisa un dato confirmado.
 """
 
 from __future__ import annotations
@@ -21,12 +21,12 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from .context import ContextBuilder
-from .llm import LLMProvider
-from .llm.structured import generate_structured, schema_para_prompt
+from ..context import ContextBuilder
+from ..llm import LLMProvider
+from ..llm.structured import generate_structured, schema_para_prompt
 from .pii import enmascarar
-from .schemas import Contacto, Perfil, Seniority
-from .security import REGLA_DATOS_NO_INSTRUCCIONES, delimitar, limpiar_texto, looks_like_instruction_injection
+from ..schemas import Contacto, Perfil, Seniority
+from ..security import REGLA_DATOS_NO_INSTRUCCIONES, delimitar, limpiar_texto, looks_like_instruction_injection
 
 PROMPT_VERSION = "extraer_perfil/v1"
 # Menos texto que esto no alcanza para un CV: casi siempre es un PDF escaneado o vacío.
@@ -226,7 +226,7 @@ async def extraer_perfil(
 def diferencias_de_perfil(actual: Perfil, nuevo: Perfil) -> list[str]:
     """Qué cambia si el usuario reemplaza su perfil confirmado por el de un CV nuevo.
 
-    Una extracción nueva nunca pisa el perfil confirmado en silencio (C10 p19: ante una
+    Una extracción nueva nunca pisa el perfil confirmado en silencio (ante una
     contradicción, no fusionar en silencio y elevar la incertidumbre): la interfaz muestra estas
     diferencias y el usuario decide.
 

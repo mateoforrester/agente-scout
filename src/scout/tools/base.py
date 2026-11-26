@@ -2,16 +2,16 @@
 
 Basado en `tools.py` de la Clase 9. Mantiene la regla central: *"el modelo propone; la
 aplicación valida, autoriza y ejecuta"*. Toda llamada pasa por el `ToolRegistry` en este
-orden: **¿existe? → ¿está disponible? → ¿argumentos válidos? → ¿autorizada? → ejecutar**
-(C9 p10-11). Disponibilidad no es autorización: la policy filtra qué ve el modelo y,
+orden: **¿existe? → ¿está disponible? → ¿argumentos válidos? → ¿autorizada? → ejecutar**.
+Disponibilidad no es autorización: la policy filtra qué ve el modelo y,
 además, revisa cada llamada concreta.
 
 Adaptado a Scout:
 - Roles del dominio: `candidato` (uso normal) y `solo_lectura` (evaluaciones y demos donde
   no se debe generar nada). Ningún rol de Scout habilita `external_effect` ni `write`:
   Scout no envía nada fuera de la aplicación.
-- `allow_drafts` se activa solo cuando hay aprobación humana o pedido explícito (HITL,
-  C11): sin eso no se ejecutan tools `draft` (generar el CV) ni `local_write` (guardarlo
+- `allow_drafts` se activa solo cuando hay aprobación humana o pedido explícito (HITL):
+  sin eso no se ejecutan tools `draft` (generar el CV) ni `local_write` (guardarlo
   como final). El agente nunca las ve: solo puede proponerlas.
 - Se quitó el modo "sin policy" de la clase: en Scout toda llamada lleva contexto y policy.
 """
@@ -25,7 +25,7 @@ from typing import Any, Callable, Literal
 from pydantic import BaseModel, Field, ValidationError
 
 # Qué tipo de operación hace una tool. La policy usa esta categoría para aplicar
-# mínimo privilegio (C9 p12).
+# mínimo privilegio.
 ToolKind = Literal["read", "compute", "local_write", "draft", "external_effect", "write"]
 VALID_TOOL_KINDS = {"read", "compute", "local_write", "draft", "external_effect", "write"}
 
@@ -65,11 +65,11 @@ class ToolResult(BaseModel):
 
 
 def _fallo(content: str, error_code: str, **extra: Any) -> ToolResult:
-    """Falla del runtime con el contrato uniforme de salida (C9 p10, C13 p33).
+    """Falla del runtime con el contrato uniforme de salida.
 
     Toda observation lleva `status` y `error_code`, venga de la tool o del registry, para
     que el agente y las métricas lean los errores siempre igual. `error_type` se conserva
-    como alias del curso.
+    como alias.
     """
     return ToolResult(
         ok=False,
@@ -80,7 +80,7 @@ def _fallo(content: str, error_code: str, **extra: Any) -> ToolResult:
 
 # Margen entre el corte interno de una tool y el timeout del registry. La tool corta sola
 # antes (cancelación cooperativa): cortar la espera desde afuera no detiene un thread ya
-# iniciado, y una tool que sigue corriendo de fondo puede dejar efectos "fantasma" (notebook C9).
+# iniciado, y una tool que sigue corriendo de fondo puede dejar efectos "fantasma".
 MARGEN_CORTE_S = 5.0
 
 
@@ -233,7 +233,7 @@ class ToolRegistry:
         """Ejecuta una llamada atravesando todas las capas del runtime.
 
         Las fallas esperables nunca escapan: vuelven como `ToolResult` con `error_type`,
-        para que el agente las vea como observation y decida qué hacer (C9 p13-14).
+        para que el agente las vea como observation y decida qué hacer.
         """
         # 1. Registry: ¿existe?
         tool = self.tools.get(call.tool_name)
@@ -257,7 +257,7 @@ class ToolRegistry:
                           details=exc.errors(include_url=False))
 
         # 4. Authorization: ¿esta llamada concreta está permitida?
-        # La decisión de autorización queda en la observation, sea cual sea (C9 p14).
+        # La decisión de autorización queda en la observation, sea cual sea.
         denial = policy.authorize(context, tool, args)
         if denial:
             return _fallo(denial, "authorization_error", tool=tool.name, authorized=False, authorization_reason=denial)

@@ -6,8 +6,8 @@ import pytest
 from pypdf import PdfWriter
 
 from scout.llm import FakeProvider
-from scout.onboarding import CVIlegibleError, extraer_perfil, leer_cv
-from scout.pii import enmascarar
+from scout.cv.onboarding import CVIlegibleError, extraer_perfil, leer_cv
+from scout.cv.pii import enmascarar
 
 CV_FICTICIO = Path(__file__).resolve().parents[1] / "data" / "fixtures" / "cv_ficticio.docx"
 
@@ -101,9 +101,9 @@ def test_extraccion_incompleta_avisa():
     assert len(resultado.advertencias) == 2 and resultado.perfil.contacto is None
 
 
-# Re-subir el CV no pisa el perfil confirmado en silencio: se muestran las diferencias (C10 p19).
+# Re-subir el CV no pisa el perfil confirmado en silencio: se muestran las diferencias.
 def test_diferencias_al_resubir_el_cv():
-    from scout.onboarding import diferencias_de_perfil
+    from scout.cv.onboarding import diferencias_de_perfil
     from scout.schemas import Perfil
 
     actual = Perfil.con_ids({"seniority": "junior", "skills": [{"nombre": "Excel"}, {"nombre": "CRM"}],

@@ -67,7 +67,7 @@ def test_dato_faltante_no_es_restriccion():
     assert resultado.status == "FALTA_INFO"
     assert resultado.falta_info == ["sueldo"]
     assert resultado.restricciones_violadas == []
-    # Encaja (fit 85) y solo falta el sueldo: avanza con aviso (regla del 21/11, ver abajo).
+    # Encaja (fit 85) y solo falta el sueldo: avanza con aviso (ver el test siguiente).
     assert resultado.recomendacion == "avanzar"
 
 
@@ -105,7 +105,7 @@ def test_falta_solo_lo_que_importa():
     assert fit_policy.datos_faltantes(vacante, sin_sueldo) == []
 
 
-# Baja confianza o sospecha de inyección → "revisar", nunca "avanzar" (C2 p17).
+# Baja confianza o sospecha de inyección → "revisar", nunca "avanzar".
 def test_baja_confianza_e_inyeccion_van_a_revisar():
     assert fit_policy.decidir(_vacante(), PREFS, _evaluacion(confianza=0.3)).recomendacion == "revisar"
     sospechosa = fit_policy.decidir(_vacante(), PREFS, _evaluacion(fit=100), sospecha_inyeccion=True)

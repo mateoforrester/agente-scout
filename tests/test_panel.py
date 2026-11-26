@@ -1,7 +1,7 @@
 """El panel "Actividad del agente": lo que cuenta el grafo y cómo se lee (solo observa).
 
-Referencias: el laboratorio de C13 (nodos corriendo / hecho / esperando / error, "decidido por",
-chips de clases) y la demo GIntegraIA (llamadas al modelo con tokens y ms, pedidos con su costo).
+Qué se prueba: nodos corriendo / hecho / esperando / error, "decidido por", llamadas al modelo
+con tokens y ms, y pedidos con su costo.
 """
 
 import json
@@ -12,7 +12,7 @@ import pytest
 
 from scout import api, inspeccion
 from scout.agent.graph import NODOS_INFO
-from scout.vacancy_repo import VacancyRepo
+from scout.memory.vacancy_repo import VacancyRepo
 from tests.test_agent_graph import _agente, _decidir
 from tests.test_api import _servicio
 
@@ -27,11 +27,11 @@ def test_cada_nodo_tiene_su_ficha(tmp_path):
     nodos = {n for n in agente.graph.get_graph().nodes if not n.startswith("__")}
     assert nodos == set(NODOS_INFO)
     for ficha in NODOS_INFO.values():
-        assert {"subtitulo", "que_hace", "decide", "archivo", "clase"} <= set(ficha)
+        assert {"subtitulo", "que_hace", "decide", "archivo"} <= set(ficha)
         assert ficha["decide"] in {"código", "modelo", "vos"}
 
 
-# El grafo cuenta su ciclo de vida: empezó → terminó, o esperando en una pausa (C11).
+# El grafo cuenta su ciclo de vida: empezó → terminó, o esperando en una pausa.
 def test_seguimiento_de_nodos_con_pausa(tmp_path):
     agente, _ = _agente(tmp_path)
     r1 = agente.pedir("buscame vacantes de backend python")
@@ -40,7 +40,7 @@ def test_seguimiento_de_nodos_con_pausa(tmp_path):
     assert de_nodo[0] == ("node_started", "preparar") and de_nodo[1] == ("node_completed", "preparar")
     assert de_nodo[-2:] == [("node_started", "aprobar_intencion"), ("node_waiting", "aprobar_intencion")]
 
-    # Al reanudar, el nodo de la pausa vuelve a correr (C11 p15) y termina.
+    # Al reanudar, el nodo de la pausa vuelve a correr y termina.
     agente.responder(r1.run_id, _decidir(r1.pendiente, "reject"))
     despues = [(e["event"], e["payload"]["node"]) for e in _eventos(agente, r1.run_id) if e["event"].startswith("node_")]
     assert ("node_completed", "aprobar_intencion") in despues and despues[-1] == ("node_completed", "persistir")
@@ -58,7 +58,7 @@ def test_un_nodo_que_falla_queda_en_rojo(tmp_path):
     assert grafo["nodos"]["preparar"] == "error" and grafo["nodos"]["decidir"] == "sin_ejecutar"
 
 
-# Colores del grafo según lo que pasó (leyenda del laboratorio de C13).
+# Colores del grafo según lo que pasó.
 def test_estado_del_grafo(tmp_path):
     agente, _ = _agente(tmp_path)
     r1 = agente.pedir("buscame vacantes de backend python")
@@ -75,7 +75,7 @@ def test_estado_del_grafo(tmp_path):
     assert inspeccion.estado_del_grafo(cortado, nodos=["preparar"], proximos=["preparar"])["nodos"]["preparar"] == "corriendo"
 
 
-def test_modelo_resumen_clases_y_decidido_por(tmp_path):
+def test_modelo_resumen_y_decidido_por(tmp_path):
     agente, _ = _agente(tmp_path)
     r1 = agente.pedir("buscame vacantes de backend python")
     eventos = _eventos(agente, r1.run_id)
@@ -87,10 +87,6 @@ def test_modelo_resumen_clases_y_decidido_por(tmp_path):
     resumen = inspeccion.resumen_del_pedido(eventos, {"tokens": "0 / 0", "costo_usd": 0.0})
     assert resumen["llamadas_modelo"] == 3 and resumen["tools"] == 3 and resumen["pausas"] == 1
     assert resumen["estado"] == "esperando"
-
-    clases = inspeccion.clases_en_uso(eventos)
-    assert clases["C9 Tools"] and clases["C10 Skills y memoria"] and clases["C11 HITL"] and clases["C13 Fuentes"]
-    assert not clases["C12 Generador–Revisor"]  # todavía no se generó el CV
 
     quien = [l["quien"] for l in inspeccion.decidido_por(eventos)]
     assert quien[0] == "código" and "guion" in quien and quien[-1] == "vos"
@@ -148,13 +144,13 @@ def test_panel_por_la_api(tmp_path):
         assert nodos[0] == {**nodos[0], "nodo": "preparar", "estado": "corriendo"}
         assert nodos[-1]["nodo"] == "aprobar_intencion" and nodos[-1]["estado"] == "esperando"
         tools = [json.loads(b.split("data: ", 1)[1]) for b in bloques if b.startswith("event: tool")]
-        assert any(t.get("clase") == "C13 Fuentes" for t in tools)  # el backend dice qué clase muestra cada tool
+        assert any(t["tool"] == "buscar_vacantes" and t["fase"] == "fin" for t in tools)
         assert "valeria.rinaldi" not in texto  # el contacto del perfil nunca va en los eventos
 
         datos = client.get(f"/conversaciones/{conv}/inspeccion").json()
         assert datos["grafo"]["nodos"]["aprobar_intencion"] == "esperando"
         assert datos["resumen"]["estado"] == "esperando" and datos["modelo"] and datos["decidido_por"]
-        assert datos["clases"]["C11 HITL"] and datos["pedidos"][0]["stop_reason"] == "esperando tu decisión"
+        assert "clases" not in datos and datos["pedidos"][0]["stop_reason"] == "esperando tu decisión"
         assert client.get(f"/conversaciones/{conv}/pedidos").status_code == 200
         assert client.get("/conversaciones/no-existe/pedidos").status_code == 404
         totales = next(c for c in client.get("/conversaciones").json() if c["conv_id"] == conv)

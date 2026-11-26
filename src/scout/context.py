@@ -1,7 +1,7 @@
 """Context engineering: qué entra al prompt, en qué orden y con qué presupuesto.
 
 Basado en `context.py` de la Clase 10. *"El presupuesto se asigna; no se consume por
-accidente"* (C10 p13): cada sección tiene prioridad y tope propio, se reserva espacio
+accidente"*: cada sección tiene prioridad y tope propio, se reserva espacio
 para la respuesta y las secciones obligatorias (políticas, la vacante a evaluar) nunca
 se descartan en silencio.
 """
@@ -141,13 +141,13 @@ class ContextBuilder:
         Args:
             orden: Cómo se ordena el texto final. `prioridad` (por defecto): como se eligen.
                 `insercion`: la prioridad decide qué entra, pero el texto respeta el orden en
-                que se agregaron las secciones (el orden lógico de C10 p20: reglas → skill →
+                que se agregaron las secciones (el orden lógico: reglas → skill →
                 memoria → conversación → pedido → observaciones).
 
         Returns:
             Diccionario con el texto renderizado, las secciones incluidas y descartadas
             (con motivo), tokens usados y tokens remanentes. Sirve para inspeccionar
-            cuánto ocupa cada sección (DoD de C10).
+            cuánto ocupa cada sección.
 
         Raises:
             RuntimeError: Si una sección obligatoria no entra. Es preferible fallar a
@@ -238,7 +238,7 @@ def compact_conversation(
 ) -> dict[str, Any]:
     """Compacta el historial viejo del chat y conserva una ventana reciente intacta.
 
-    Compactar es una operación con pérdida (C10 p14): por eso los mensajes recientes se
+    Compactar es una operación con pérdida: por eso los mensajes recientes se
     mantienen completos y el estado del workflow nunca vive en el historial.
 
     Args:

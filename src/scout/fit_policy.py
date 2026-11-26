@@ -1,9 +1,9 @@
-"""Reglas de negocio en código sobre la evaluación de fit (PARCIAL_2.md, sección 6).
+"""Reglas de negocio en código sobre la evaluación de fit.
 
 El modelo propone una evaluación (`EvaluacionFit`); la aplicación decide (`ResultadoFit`)
-con reglas determinísticas y testeables (C2 p17, C7 p9-13):
+con reglas determinísticas y testeables:
 
-- **Suficiencia** (inspirada en ANSWER / CLARIFY / ABSTAIN de C7): `NO_EVALUABLE` si la
+- **Suficiencia** (inspirada en ANSWER / CLARIFY / ABSTAIN): `NO_EVALUABLE` si la
   vacante no tiene contenido suficiente (se decide antes de gastar LLM); `FALTA_INFO` si
   falta un dato decisivo para las preferencias del usuario; `ERROR` si falló la técnica.
 - **Restricciones duras**: modalidad, país, sueldo mínimo y sectores a evitar. Un dato
@@ -28,7 +28,7 @@ from .schemas import (
 # Por debajo de este largo, la descripción no permite evaluar con fundamento.
 MIN_CHARS_DESCRIPCION = 80
 
-# Umbrales de la etiqueta de recomendación (política versionada, C4 p15).
+# Umbrales de la etiqueta de recomendación (política versionada).
 UMBRAL_AVANZAR = 70
 UMBRAL_REVISAR = 50
 CONFIANZA_MINIMA = 0.6
@@ -138,12 +138,12 @@ def solo_falta_sueldo(faltan: list[str]) -> bool:
 
 
 def recomendacion(evaluacion: EvaluacionFit, *, violadas: list[str], faltan: list[str], sospechosa: bool) -> Recomendacion:
-    """Etiqueta de recomendación con reglas de negocio post-modelo (C2 p17).
+    """Etiqueta de recomendación con reglas de negocio post-modelo.
 
     El sueldo es el único dato faltante que **no bloquea** "avanzar": casi ninguna vacante real
-    lo publica (9 de 10 en la prueba del 21/11) y se habla en la entrevista. Modalidad o países
+    lo publica y se habla en la entrevista. Modalidad o países
     faltantes sí bloquean: deciden si la persona puede postularse. El status sigue siendo
-    `FALTA_INFO` (la suficiencia se informa aparte de la recomendación, C7 p9-11).
+    `FALTA_INFO` (la suficiencia se informa aparte de la recomendación).
     """
     if violadas:
         return "descartar"
@@ -198,5 +198,5 @@ def no_evaluable(vacante: Vacante) -> ResultadoFit:
 
 
 def error(vacante: Vacante, mensaje: str) -> ResultadoFit:
-    """Resultado ante una falla técnica: es un error, nunca un "fit bajo" (C7 p11)."""
+    """Resultado ante una falla técnica: es un error, nunca un "fit bajo"."""
     return ResultadoFit(vacante_id=vacante.id, status="ERROR", error=mensaje, recomendacion="revisar")

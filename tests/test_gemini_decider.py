@@ -1,4 +1,4 @@
-"""Tests del `GeminiDecider` sin red: un cliente simulado reemplaza al SDK (C9 p5-8)."""
+"""Tests del `GeminiDecider` sin red: un cliente simulado reemplaza al SDK."""
 
 from types import SimpleNamespace
 
@@ -85,7 +85,7 @@ def test_reintenta_solo_errores_transitorios():
 
 
 # Toda llamada a Gemini tiene tiempo máximo: una conexión colgada no bloquea un pedido para siempre
-# (examen en vivo del 21/11: un hilo parado 11 minutos en SSL_read).
+# (sin timeout, un hilo puede quedar esperando en SSL_read indefinidamente).
 def test_clientes_de_gemini_con_timeout():
     from scout.agent.deciders import GeminiDecider
     from scout.llm.providers import GeminiProvider

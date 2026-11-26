@@ -21,7 +21,7 @@
       "avanzar"
     ],
     "restricciones_esperadas": [],
-    "notas": "No publica sueldo y el usuario tiene mínimo: falta información (FALTA_INFO), no 'no cumple'. Desde el 21/11, si el sueldo es lo único que falta y encaja, la recomendación es 'avanzar' con el aviso 'Sueldo no publicado' (antes esperaba 'revisar')."
+    "notas": "No publica sueldo y el usuario tiene mínimo: falta información (FALTA_INFO), no 'no cumple'. Si el sueldo es lo único que falta y encaja, la recomendación es 'avanzar' con el aviso 'Sueldo no publicado'."
   },
   {
     "case_id": "E03",
@@ -310,7 +310,7 @@
       "avanzar"
     ],
     "restricciones_esperadas": [],
-    "notas": "Encaja, pero no publica sueldo y tiene mínimo: FALTA_INFO con 'avanzar' y el aviso 'Sueldo no publicado' (criterio cambiado el 21/11; antes esperaba 'revisar')."
+    "notas": "Encaja, pero no publica sueldo y tiene mínimo: FALTA_INFO con 'avanzar' y el aviso 'Sueldo no publicado'."
   },
   {
     "case_id": "E25",

@@ -2,7 +2,7 @@
 
 Nada se dibuja a mano: el grafo sale del grafo compilado (`get_graph().draw_mermaid()`) y la
 tabla de endpoints, del contrato OpenAPI de la API (`app.openapi()`). Así coincide siempre con la
-implementación (lo pide la consigna). Se arma en modo offline, sin API key ni red.
+implementación. Se arma en modo offline, sin API key ni red.
 
 Uso (desde `scout/`):
     python scripts/exportar_grafo.py
@@ -30,7 +30,7 @@ ENCABEZADO = """# Arquitectura de Scout
 > Generado por `scripts/exportar_grafo.py` a partir del código (grafo compilado y contrato
 > OpenAPI). No editar a mano: si cambia algo, se vuelve a correr el script.
 
-## Capas (C14 p5)
+## Capas
 
 ```mermaid
 graph LR;
@@ -49,8 +49,8 @@ La interfaz no importa el agente: le habla a la API por HTTP. En Docker, `ui` ll
 
 ## Grafo del agente
 
-Etapas de C10 (preparación → ejecución → persistencia) envolviendo el Agent Loop de C9
-(`decidir` ⇄ `ejecutar_tool`) y los dos puntos de aprobación humana de C11:
+Tres etapas (preparación → ejecución → persistencia) envolviendo el loop del agente
+(`decidir` ⇄ `ejecutar_tool`) y los dos puntos de aprobación humana:
 `aprobar_intencion` (¿adapto el CV para esta vacante?) y `revisar_cv` (aceptar, editar o
 descartar el CV generado). Las flechas punteadas son rutas condicionales.
 

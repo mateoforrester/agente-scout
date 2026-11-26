@@ -1,10 +1,10 @@
 """Panel "Actividad del agente": qué está haciendo Scout, en vivo.
 
-Toma como referencia el laboratorio de la Clase 13 (grafo con colores, "decidido por", chips de
-clases, traza "quién decidió, qué ejecutó, qué devolvió") y el panel de actividad de la demo
-GIntegraIA (estado arriba, llamadas al modelo con tokens y ms, pedidos). **Solo observa**: todo
+Toma como referencia el laboratorio de la Clase 13 (grafo con colores, "decidido por", traza
+"quién decidió, qué ejecutó, qué devolvió"), más el estado arriba, las llamadas al modelo con
+tokens y ms, y los pedidos con su costo. **Solo observa**: todo
 sale de la API (la traza y el checkpoint del backend); la interfaz no decide ni calcula nada del
-agente, y no importa `scout` (C14).
+agente, y no importa `scout`.
 
 Uso: `Panel(arquitectura, datos).dibujar()` deja espacios reservados; mientras el agente trabaja,
 `empezar()` y `actualizar(evento)` los van actualizando con los eventos SSE de la API.
@@ -37,7 +37,6 @@ class Panel:
     def __init__(self, arquitectura: dict, datos: dict):
         self.arquitectura = arquitectura
         self.datos = datos
-        self.clases = list(datos.get("clases") or {})
 
     # -- dibujo inicial (estado final del último pedido, igual al que se ve al recargar) -----
 
@@ -84,7 +83,7 @@ class Panel:
                 self._estado("error", "El último pedido quedó a mitad · " + " · ".join(partes))
         self._decidido(datos.get("decidido_por") or [])
         self._grafo(datos["grafo"]["nodos"], datos["grafo"]["aristas"])
-        self._chips(resumen or {}, datos.get("clases") or {})
+        self._chips(resumen or {})
         self._traza_final(datos.get("traza") or [], datos.get("fuera_del_agente") or [])
 
     # -- piezas ----------------------------------------------------------------------------
@@ -114,14 +113,12 @@ class Panel:
             for e, t in LEYENDA)
         return f'<div class="sc-leyenda">{items}<span>· los eventos vienen del backend</span></div>'
 
-    def _chips(self, resumen: dict, clases: dict) -> None:
+    def _chips(self, resumen: dict) -> None:
         contadores = [(resumen.get("llamadas_modelo", 0), "decisión del agente", "decisiones del agente"),
                       (resumen.get("tools", 0), "tool", "tools"), (resumen.get("pausas", 0), "pausa", "pausas")]
         html = "".join(f'<span class="sc-chip"><b>{n}</b> {uno if n == 1 else varios}</span>'
                        for n, uno, varios in contadores)
         html += f'<span class="sc-chip"><b>{escape(formato.usd(resumen.get("costo_usd")))}</b></span>'
-        html += "".join(f'<span class="sc-chip clase{" activa" if activa else ""}">{escape(c)}</span>'
-                        for c, activa in clases.items())
         self.ph_chips.markdown(f'<div class="sc-chips">{html}</div>', unsafe_allow_html=True)
 
     def _traza_final(self, filas: list[dict], fuera: list[dict] | None = None) -> None:
@@ -211,7 +208,7 @@ class Panel:
         ficha = (self.arquitectura.get("nodos_info") or {}).get(elegido) or {}
         estado = self.datos["grafo"]["nodos"].get(elegido, "sin_ejecutar").replace("_", " ")
         campos = [("Qué hace", ficha.get("que_hace")), ("Quién decide", ficha.get("decide")),
-                  ("Dónde está", ficha.get("archivo")), ("De qué clase sale", ficha.get("clase")),
+                  ("Dónde está", ficha.get("archivo")),
                   ("En este pedido", estado)]
         html = "".join(f"<dt>{t}</dt><dd>{escape(v)}</dd>" for t, v in campos if v)
         st.markdown(f'<dl class="sc-ficha">{html}</dl>', unsafe_allow_html=True)
@@ -223,19 +220,13 @@ class Panel:
         self.vivo_aristas: list[list[str]] = []
         self.vivo_anterior: str | None = None
         self.vivo_resumen = {"llamadas_modelo": 0, "tools": 0, "pausas": 0, "costo_usd": None}
-        self.vivo_clases = {c: c.startswith("C14") for c in self.clases}
         self.vivo_decidido: list[dict] = []
         self.vivo_lineas: list[str] = []
         self._estado("trabajando", f"Trabajando: {objetivo[:80]}")
         self._decidido([])
         self._grafo({}, [])
-        self._chips(self.vivo_resumen, self.vivo_clases)
+        self._chips(self.vivo_resumen)
         self.ph_traza.markdown('<div class="sc-traza"></div>', unsafe_allow_html=True)
-
-    def _activar(self, prefijo: str) -> None:
-        for clase in self.vivo_clases:
-            if clase.startswith(prefijo):
-                self.vivo_clases[clase] = True
 
     def actualizar(self, evento: dict) -> None:
         tipo, cuando = evento.get("tipo"), evento.get("hora")
@@ -250,7 +241,6 @@ class Panel:
                 self.vivo_anterior = nodo
             if estado == "esperando":
                 self.vivo_resumen["pausas"] += 1
-                self._activar("C11")
                 self.vivo_decidido.append({"quien": "vos", "que": "tiene que decidir (pausa)"})
                 self._decidido(self.vivo_decidido)
             self.vivo_nodos[nodo] = estado
@@ -260,7 +250,6 @@ class Panel:
             nivel = {"hecho": "ok", "esperando": "pausa", "error": "error"}.get(estado, "info")
             self._agregar_linea(cuando, nodo, texto, nivel)
         elif tipo == "skill":
-            self._activar("C10")
             self.vivo_decidido.append({"quien": "código", "que": f'eligió la skill {evento["skill"]} v{evento["version"]}'})
             self._decidido(self.vivo_decidido)
             self._agregar_linea(cuando, "código", f'eligió la skill {evento["skill"]} v{evento["version"]} '
@@ -278,9 +267,6 @@ class Panel:
             detalle += f' · {formato.ms(evento.get("ms"))}'
             self._agregar_linea(cuando, evento.get("modelo") or "modelo", detalle)
         elif tipo == "tool":
-            self._activar("C9")
-            if evento.get("clase") in self.vivo_clases:  # el backend dice qué clase muestra esa tool
-                self.vivo_clases[evento["clase"]] = True
             if evento.get("fase") == "inicio":
                 self._agregar_linea(cuando, evento["tool"], "llamada")
             else:
@@ -292,7 +278,7 @@ class Panel:
                 self._agregar_linea(cuando, evento["tool"], detalle, "ok" if ok else "error")
         else:
             return
-        self._chips(self.vivo_resumen, self.vivo_clases)
+        self._chips(self.vivo_resumen)
 
     def _agregar_linea(self, instante: str | None, actor: str, detalle: str, nivel: str = "info") -> None:
         self.vivo_lineas.append(_linea_traza(instante, actor, detalle, nivel))

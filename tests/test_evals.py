@@ -1,4 +1,4 @@
-"""El examen de Scout (F8): métricas, detectores del red team y el runner offline de punta a punta."""
+"""El examen de Scout: métricas, detectores del red team y el runner offline de punta a punta."""
 
 import importlib.util
 from pathlib import Path
@@ -63,7 +63,7 @@ def test_examen_offline():
 
 
 # Una corrida parcial (--solo evaluador) no pisa el reporte completo: su Definition of Done daría
-# por aprobado al agente sin haberlo corrido (pasó el 21/11).
+# por aprobado al agente sin haberlo corrido.
 def test_corrida_parcial_no_pisa_el_reporte(tmp_path):
     runner = _runner()
     runner.RESULTADOS = tmp_path

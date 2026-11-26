@@ -2,7 +2,7 @@
 
 Cada fuente traduce su JSON al formato común `Vacante` y nunca deja escapar
 excepciones: devuelve un `ResultadoFuente` con `status` y `error_code`, para que
-"la fuente falló" nunca se confunda con "no hay vacantes" (C13 p24, p33).
+"la fuente falló" nunca se confunda con "no hay vacantes".
 """
 
 from __future__ import annotations
@@ -27,8 +27,8 @@ def crear_fuentes(settings, *, pais_residencia: str | None = None) -> list[JobSo
 
     - Modo offline: solo el fixture de vacantes ficticias (demo y tests sin internet).
     - Modo normal: Get on Board y Himalayas (APIs públicas, sin key).
-    Remotive y Adzuna (las que sugirió Gabriel) se evaluaron y no se integraron: ver
-    PARCIAL_2.md §13 y §16. Una fuente nueva se suma acá sin tocar el agente.
+    Remotive y Adzuna se evaluaron y no se integraron (la versión gratis de Remotive es una
+    muestra fija; Adzuna no cubre Argentina). Una fuente nueva se suma acá sin tocar el agente.
 
     Args:
         settings: `ScoutSettings`.

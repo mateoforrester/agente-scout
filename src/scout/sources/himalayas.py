@@ -56,7 +56,7 @@ def normalizar(item: dict) -> Vacante:
 
     return Vacante(
         # El guid es una URL larga: se usa un hash corto y estable para no llenar el
-        # contexto del modelo con ids (C10 p14). La URL completa queda en `url`.
+        # contexto del modelo con ids. La URL completa queda en `url`.
         id=f"himalayas:{hashlib.sha256(item['guid'].encode('utf-8')).hexdigest()[:12]}",
         fuente="himalayas",
         url=item.get("applicationLink") or item.get("guid"),

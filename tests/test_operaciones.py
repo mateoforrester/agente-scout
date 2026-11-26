@@ -1,9 +1,8 @@
-"""Lo que pasa fuera del agente también se traza y cuesta (revisión del 24/11).
+"""Lo que pasa fuera del agente también se traza y cuesta.
 
-Leer el CV, confirmar el perfil y pegar una vacante usan el modelo sin pasar por el grafo. Antes no
-dejaban rastro en la traza ni sumaban al costo, y si Gemini fallaba la API devolvía 500 sin ningún
-mensaje en el chat. Ahora cada una es una "operación" con su id, sus tokens y su costo, sin
-contenido personal, y se borra con la conversación o con "Borrar todo".
+Leer el CV, confirmar el perfil y pegar una vacante usan el modelo sin pasar por el grafo. Cada una
+es una "operación" con su id, sus tokens y su costo, sin contenido personal, y se borra con la
+conversación o con "Borrar todo". Si Gemini falla, la API devuelve 503 y el chat lo explica.
 """
 
 from fastapi.testclient import TestClient

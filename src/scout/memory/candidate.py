@@ -1,8 +1,8 @@
-"""Memoria durable del candidato: perfil y preferencias (C10).
+"""Memoria durable del candidato: perfil y preferencias.
 
 Usa el `MemoryStore` (`store.py`). Todo lo que se persiste pasa por su Write Gate: solo
 entra lo que el usuario confirmó (`confirmed=True`). El borrador que el LLM extrae del CV
-nunca se guarda directamente (PARCIAL_2.md, sección 7).
+nunca se guarda directamente.
 
 Decisiones:
 - Perfil: un único recuerdo `profile/perfil`; una nueva confirmación lo reemplaza con
@@ -10,7 +10,7 @@ Decisiones:
 - Preferencias: un recuerdo por campo, así cada uno tiene su propia procedencia
   (`user_form` o `user_feedback`), su TTL y su cadena de reemplazos.
 - Namespace: `user_id` + `project_id="scout"`. El aislamiento lo aplica el store, no el
-  modelo (C10 p20).
+  modelo.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ PERFIL_KEY = "perfil"
 
 FuentePreferencia = Literal["user_form", "user_feedback"]
 
-# Datos que cambian con el tiempo: vencen y se vuelven a pedir (C10 p19).
+# Datos que cambian con el tiempo: vencen y se vuelven a pedir.
 TTL_PREFERENCIAS: dict[str, timedelta] = {
     "sueldo": timedelta(days=180),
     "modalidad": timedelta(days=180),
@@ -252,7 +252,7 @@ class CandidateMemory:
         """Borra el perfil y las preferencias del usuario (privacidad).
 
         Args:
-            purgar: `False` hace soft delete, como enseña C10 (queda trazabilidad);
+            purgar: `False` hace soft delete (queda trazabilidad);
                 `True` elimina las filas del usuario de forma definitiva.
 
         Returns:

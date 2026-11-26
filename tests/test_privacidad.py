@@ -1,8 +1,8 @@
 """Privacidad: "Borrar todo" no deja rastros del usuario en ningún archivo de datos.
 
 Se busca una frase única en los **bytes** de cada archivo (memoria, repo, checkpoints y traza): no
-alcanza con que la app diga que borró; tiene que no estar. Antes del arreglo del 20/11, el pedido
-quedaba en la traza y el State (con el CV en revisión) en los checkpoints de LangGraph.
+alcanza con que la app diga que borró; tiene que no estar, incluidos la traza y los checkpoints de
+LangGraph (que pueden tener el CV en revisión).
 """
 
 from fastapi.testclient import TestClient

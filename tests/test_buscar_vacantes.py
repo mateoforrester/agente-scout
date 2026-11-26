@@ -4,7 +4,7 @@ from scout.schemas import Perfil, Preferencias
 from scout.sources import FixtureSource, ResultadoFuente
 from scout.tools import ExecutionContext, ToolCall, ToolPolicy, ToolRegistry
 from scout.tools.buscar_vacantes import crear_buscar_vacantes
-from scout.vacancy_repo import VacancyRepo
+from scout.memory.vacancy_repo import VacancyRepo
 
 AHORA = datetime(2026, 11, 6, 12, 0, tzinfo=timezone.utc)
 
@@ -71,7 +71,7 @@ def test_fuente_caida_deja_resultado_parcial(tmp_path):
     assert resultado.metadata["vacante_ids"]
 
 
-# Si fallan todas, es un error: nunca "no hay vacantes" (C13).
+# Si fallan todas, es un error: nunca "no hay vacantes".
 def test_todas_caidas_es_error(tmp_path):
     resultado = _ejecutar(tmp_path, [FixtureSource(falla="timeout"), FuenteEspia(ok=False)])
 
@@ -164,7 +164,7 @@ def test_prefiltro_por_modalidad_y_sueldo_conocidos(tmp_path):
 
 
 # Búsqueda con frase larga y 0 resultados: la tool le sugiere al agente usar pocas palabras clave
-# (verificado en vivo el 20/11: Get on Board da 0 con 8 palabras y 42-50 con "data engineer").
+# (las fuentes buscan todas las palabras a la vez).
 def test_pista_cuando_la_consulta_larga_no_trae_nada(tmp_path):
     # Una fuente que responde bien pero sin vacantes (como Get on Board con una frase larga).
     larga = _ejecutar(tmp_path, [FuenteEspia(nombre="getonboard", idioma="es")],
@@ -176,7 +176,7 @@ def test_pista_cuando_la_consulta_larga_no_trae_nada(tmp_path):
 
 
 # La selección para evaluar alterna fuentes: una fuente con fechas más nuevas no llena los 10
-# lugares (prueba real del 20/11: Himalayas dejaba afuera a Get on Board, la de LatAm).
+# lugares y deja afuera a la otra.
 def test_la_seleccion_alterna_fuentes():
     from datetime import timedelta
 
@@ -224,7 +224,7 @@ def _doce_vacantes():
 
 
 # Con más de 10 que cumplen, se evalúan primero las más parecidas, no las más nuevas
-# (prueba real del 21/11: elegía las 10 más recientes). Las que quedan afuera se informan.
+# Las que quedan afuera se informan.
 def test_elige_por_parecido_e_informa_pendientes(tmp_path):
     resultado = _ejecutar(tmp_path, [FuenteFija(_doce_vacantes())])
     seleccion, pendientes = resultado.metadata["vacante_ids"], resultado.metadata["pendientes_ids"]

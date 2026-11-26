@@ -1,12 +1,12 @@
-"""Tool `buscar_vacantes` (PARCIAL_2.md, sección 4.1).
+"""Tool `buscar_vacantes`.
 
 Consulta todas las fuentes configuradas, guarda las vacantes en el repo (deduplicando
 entre fuentes) y aplica un **prefiltro determinístico barato** antes de gastar LLM: el
 código descarta lo que tiene una regla clara (país no elegible, sin relación con el perfil
 ni con lo que se buscó, vacante ya rechazada por el usuario) y deja al agente solo lo que vale la pena evaluar
-(C9 p2-3: "el control de ejecución sigue siendo responsabilidad del software").
+("el control de ejecución sigue siendo responsabilidad del software").
 
-Contrato de salida (C13 p33): una fuente caída deja el resultado `partial` y no corta a
+Contrato de salida: una fuente caída deja el resultado `partial` y no corta a
 las demás; si fallan todas, el resultado es `failed` con `error_code`. Nunca se reporta
 "no hay vacantes" cuando en realidad no se pudo consultar.
 """
@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 from .. import fit_policy
 from ..schemas import Perfil, Preferencias, Vacante, slugify, utc_now
 from ..sources import JobSource, ResultadoFuente
-from ..vacancy_repo import VacancyRepo
+from ..memory.vacancy_repo import VacancyRepo
 from .base import ExecutionContext, Tool, ToolResult
 
 DESCRIPCION = (
@@ -144,7 +144,7 @@ def motivo_de_descarte(
 
 
 def _status_global(resultados: list[ResultadoFuente]) -> tuple[bool, str, str | None]:
-    """Combina los resultados de las fuentes en un status único (C12 p18: fallas parciales)."""
+    """Combina los resultados de las fuentes en un status único (fallas parciales)."""
     ok = [r for r in resultados if r.ok]
     if not ok:
         codigos = {r.error_code for r in resultados}
@@ -166,7 +166,7 @@ def crear_buscar_vacantes(
     """Construye la tool para un usuario, con sus dependencias inyectadas.
 
     La tool se arma por sesión de usuario: el `user_id` sale del contexto confiable de
-    la aplicación, nunca de los argumentos que propone el modelo (C9 p9).
+    la aplicación, nunca de los argumentos que propone el modelo.
 
     Args:
         user_id: Usuario dueño de la sesión.
@@ -233,8 +233,7 @@ def crear_buscar_vacantes(
             else:
                 para_evaluar.append(vacante)
 
-        # Orden de evaluación (encontrado en la prueba real del 21/11, cuando se elegían las 10 más
-        # recientes aunque hubiera otras más parecidas):
+        # Orden de evaluación (con más de 10, las más recientes no siempre son las más parecidas):
         #   1. primero las que todavía no se evaluaron (las ya vistas no se pierden: quedan en
         #      "vacantes evaluadas recientes" y se reutilizan sin costo si se vuelven a pedir);
         #   2. después las más parecidas a la consulta y al perfil;

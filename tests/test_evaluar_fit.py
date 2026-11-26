@@ -8,7 +8,7 @@ from scout.skills_loader import SkillLoader
 from scout.sources import FixtureSource
 from scout.tools import ExecutionContext, ToolCall, ToolPolicy, ToolRegistry
 from scout.tools.evaluar_fit import crear_evaluar_fit
-from scout.vacancy_repo import VacancyRepo
+from scout.memory.vacancy_repo import VacancyRepo
 
 SKILLS_DIR = Path(__file__).resolve().parents[1] / "skills"
 
@@ -102,7 +102,7 @@ def test_prompt_delimita_la_vacante(tmp_path):
     assert "## Rúbrica" in prompt and "## Instrucciones" in prompt
 
 
-# Si el modelo falla, es ERROR para esa vacante, nunca "fit bajo" (C7, C13).
+# Si el modelo falla, es ERROR para esa vacante, nunca "fit bajo".
 def test_falla_del_modelo_es_error(tmp_path):
     _, registry = _preparar(tmp_path, FakeProvider(responses=["no es json"]))
     resultado = _evaluar(registry, ["fixture:001"])
@@ -126,7 +126,7 @@ def test_guard_de_la_llamada(tmp_path):
 
 
 
-# Cancelación cooperativa (notebook C9): si el lote no termina a tiempo, corta solo, antes del
+# Cancelación cooperativa: si el lote no termina a tiempo, corta solo, antes del
 # timeout del registry; lo que no se evaluó queda en ERROR por timeout, nunca como "fit bajo".
 def test_corte_interno_del_lote(tmp_path):
     import time

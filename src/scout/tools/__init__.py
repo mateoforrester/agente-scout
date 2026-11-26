@@ -1,4 +1,4 @@
-"""Tools del agente: contrato, policy y registry (C9) + una tool por archivo."""
+"""Tools del agente: contrato, policy y registry + una tool por archivo."""
 
 from .base import (
     ExecutionContext,

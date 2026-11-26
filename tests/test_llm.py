@@ -30,7 +30,7 @@ def test_prompt_vacio_es_invalido():
         FakeProvider().generate("   ")
 
 
-# Solo los errores transitorios se reintentan, con backoff (C3 p17).
+# Solo los errores transitorios se reintentan, con backoff.
 def test_reintenta_solo_errores_transitorios():
     provider = FakeProvider(responses=["ok"], failures=["rate_limit", "transient"])
 
@@ -64,7 +64,7 @@ def test_build_provider_modo_seguro(monkeypatch):
 
 
 # Cada asyncio.run tiene su event loop: el provider no reusa un cliente async de un loop
-# cerrado (bug real: "Event loop is closed" al generar el CV después de evaluar).
+# cerrado (si no, falla con "Event loop is closed" al generar el CV después de evaluar).
 def test_gemini_un_cliente_async_por_event_loop(monkeypatch):
     import asyncio
     from types import SimpleNamespace

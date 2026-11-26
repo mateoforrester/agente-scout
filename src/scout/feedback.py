@@ -1,4 +1,4 @@
-"""Del feedback sobre una vacante a una preferencia **propuesta** (C10 p17-19, pedido de Gabriel).
+"""Del feedback sobre una vacante a una preferencia **propuesta**.
 
 El feedback ("no me interesa: es presencial") es un episodio de esa vacante. Si el motivo parece
 una regla general, Scout **propone** convertirlo en preferencia ("¿Evito vacantes presenciales

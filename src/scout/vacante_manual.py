@@ -1,12 +1,12 @@
-"""Vacante pegada a mano (PARCIAL_2.md, sección 2.4).
+"""Vacante pegada a mano.
 
 Es el camino para rubros o lugares que las APIs de la v1 no cubren: el usuario pega el texto de
 una vacante (de LinkedIn, de un mail, de un sitio de la empresa) y Scout la convierte en una
 `Vacante` para evaluarla como las demás.
 
-- El texto es contenido **no confiable**: va delimitado y no da instrucciones (C2 p18-20).
-- Salida estructurada validada (C2): lo que el texto no dice queda en `None`, no se inventa.
-  Después, la política de suficiencia lo marca como `FALTA_INFO` si es decisivo (C7).
+- El texto es contenido **no confiable**: va delimitado y no da instrucciones.
+- Salida estructurada validada: lo que el texto no dice queda en `None`, no se inventa.
+  Después, la política de suficiencia lo marca como `FALTA_INFO` si es decisivo.
 - La fuente es `manual` y el id se deriva del contenido: pegar la misma vacante dos veces no la
   duplica.
 """

@@ -1,7 +1,7 @@
-"""Contexto del agente en cada paso (context engineering, C10 p12-14, p18, p20).
+"""Contexto del agente en cada paso (context engineering).
 
 Lo que el agente lee para decidir el próximo paso se arma con `ContextBuilder`, con
-presupuesto por sección, en el orden de la clase (C10 p20):
+presupuesto por sección, en este orden:
 
     reglas (system prompt) → skill cargada → memoria (perfil, preferencias, vacantes ya
     evaluadas) → resumen de la conversación → mensajes recientes → pedido actual →
@@ -11,7 +11,7 @@ presupuesto por sección, en el orden de la clase (C10 p20):
   contexto que viola el contrato.
 - **Opcionales con tope**: preferencias, vacantes evaluadas, conversación y observaciones
   viejas. Si no entran, se descartan y queda registrado (`dropped`).
-- **Context rot** (C10 p14): las observaciones recientes van completas; las viejas se
+- **Context rot**: las observaciones recientes van completas; las viejas se
   compactan a una línea y se deduplican. Las decisiones del usuario (un rechazo, con su
   motivo) nunca se compactan: son estado que el agente no puede perder.
 
@@ -80,7 +80,7 @@ def armar_contexto_agente(
 
     Returns:
         El resultado de `ContextBuilder.build()`: texto, secciones incluidas y descartadas,
-        tokens usados. Sirve para inspeccionar el contexto (DoD de C10).
+        tokens usados. Sirve para inspeccionar el contexto.
     """
     builder = ContextBuilder(total_budget_tokens=presupuesto_tokens, reserve_output_tokens=reserva_salida_tokens)
 

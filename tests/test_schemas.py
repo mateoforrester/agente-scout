@@ -60,7 +60,7 @@ def test_dedup_key_normaliza_empresa_y_titulo():
     assert vacante.dedup_key == calcular_dedup_key("Acme SA", "backend developer")
 
 
-# Error ≠ falta de información (C13): un ERROR exige mensaje y nunca se recomienda.
+# Error ≠ falta de información: un ERROR exige mensaje y nunca se recomienda.
 def test_resultado_error_no_se_recomienda():
     with pytest.raises(ValidationError):
         ResultadoFit(vacante_id="v1", status="ERROR", recomendacion="descartar")

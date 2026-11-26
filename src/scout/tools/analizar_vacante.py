@@ -1,15 +1,15 @@
-"""Tool `analizar_vacante_profundo` (PARCIAL_2.md, sección 4.3).
+"""Tool `analizar_vacante_profundo`.
 
 Cuando `evaluar_fit` deja una vacante en `FALTA_INFO`, el agente puede decidir leer la
 página completa para encontrar el dato que falta (sueldo, modalidad, países, seniority)
 y después volver a evaluarla con esa evidencia nueva.
 
 Controles:
-- **Grounding** (C7 p13-14): el modelo tiene que citar el fragmento exacto donde
+- **Grounding**: el modelo tiene que citar el fragmento exacto donde
   encontró cada dato, y el código verifica que ese fragmento exista en la página. Un
   dato sin cita verificable se descarta: nunca se inventa.
-- **Contenido no confiable**: la página va delimitada como dato (C2 p18-21).
-- **Presupuesto**: un máximo de análisis por run (C9 p15).
+- **Contenido no confiable**: la página va delimitada como dato.
+- **Presupuesto**: un máximo de análisis por run.
 - **Revalidación**: si la página responde que la vacante ya no existe, se marca cerrada.
 - Solo completa campos vacíos: nunca pisa lo que informó la fuente.
 """
@@ -30,7 +30,7 @@ from ..schemas import DatoFaltante, Modalidad, Seniority, Vacante
 from ..security import REGLA_DATOS_NO_INSTRUCCIONES, delimitar
 from ..sources.base import paises_a_iso, sueldo_mensual
 from ..sources.detalle import DetalleFetcher
-from ..vacancy_repo import VacancyRepo
+from ..memory.vacancy_repo import VacancyRepo
 from .base import ExecutionContext, Tool, ToolResult, deadline_interno
 
 DESCRIPCION = (
@@ -46,7 +46,7 @@ DESCRIPCION = (
 # completa, así que no hay más datos que buscar.
 FUENTES_SIN_DETALLE = {"himalayas"}
 
-# Leer una página (timeout HTTP propio) + una extracción con el modelo (PARCIAL_2.md §10).
+# Leer una página (timeout HTTP propio) + una extracción con el modelo.
 TIMEOUT_S = 45.0
 
 SYSTEM = (
@@ -84,7 +84,7 @@ def _normalizar(texto: str) -> str:
 
 
 def cita_valida(evidencia: str | None, pagina: str) -> bool:
-    """La cita tiene que aparecer textualmente en la página (validación de citas, C7)."""
+    """La cita tiene que aparecer textualmente en la página (validación de citas)."""
     return bool(evidencia) and len(evidencia.strip()) >= 4 and _normalizar(evidencia) in _normalizar(pagina)
 
 
@@ -202,8 +202,8 @@ def crear_analizar_vacante(
 
         partes = [f"Encontré: {', '.join(encontrados)}." if encontrados else "No encontré los datos buscados."]
         if no_encontrados:
-            # Visto en la prueba real del 21/11: con un "no encontré" a secas, el modelo volvía a
-            # analizar la misma vacante hasta el freno por falta de progreso. Se le dice qué significa.
+            # Con un \"no encontré\" a secas, el modelo vuelve a analizar la misma vacante hasta el
+            # freno por falta de progreso: se le dice qué significa.
             partes.append(
                 f"La página tampoco publica: {', '.join(no_encontrados)}. Es un dato que la empresa no "
                 f"informa: no vuelvas a analizar {vacante.id} para buscarlo; seguí con lo que tenés."
@@ -231,7 +231,7 @@ def crear_analizar_vacante(
         """Dueño de la sesión y vacante que se puede leer. Solo decide: no cuenta ni guarda nada.
 
         El tope de análisis por pedido es un límite del loop del agente y lo controla el
-        grafo (`AgentDeps.max_analisis_profundos`), igual que el máximo de pasos (C9 p15).
+        grafo (`AgentDeps.max_analisis_profundos`), igual que el máximo de pasos.
         """
         if context.user_id != user_id:
             return "La sesión no corresponde a este usuario."

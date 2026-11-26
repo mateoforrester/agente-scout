@@ -1,14 +1,14 @@
-"""Evidencia de la API (C14): recorre el contrato HTTP y escribe `evals/resultados/api_report.json`.
+"""Evidencia de la API: recorre el contrato HTTP y escribe `evals/resultados/api_report.json`.
 
 Mismo patrón que `class14_report.json` del notebook de la Clase 14: el reporte registra lo
 **observado** al ejecutar (códigos HTTP, versiones, eventos), no que algo funciona porque sus
 archivos existan. Lo que este script no puede comprobar solo (Docker, Streamlit en el
-navegador) queda como `"manual_pending"` y se completa con `--docker-verificado` después de
-seguir los pasos de Compose. Corre en modo demo, en una carpeta temporal: no usa tus datos ni
+navegador) queda como `"manual_pending"` y se completa con `--docker-verificado` (después de
+seguir los pasos de Compose) y `--navegador-verificado` (después de probar la app a mano). Corre en modo demo, en una carpeta temporal: no usa tus datos ni
 la red, y el reporte no guarda contenido del CV ni datos personales.
 
 Uso (desde `scout/`):
-    python scripts/reporte_api.py [--docker-verificado]
+    python scripts/reporte_api.py [--docker-verificado] [--navegador-verificado]
 """
 
 from __future__ import annotations
@@ -44,12 +44,12 @@ def _decision(run: dict, decision: str, **extra) -> dict:
 
 
 def ui_no_importa_agente() -> bool:
-    """Criterio de C14 p24: ningún archivo de la interfaz importa `scout`."""
+    """La interfaz es solo un cliente de la API: ningún archivo de `app/` importa `scout`."""
     return not any(re.search(r"^\s*(from|import)\s+scout\b", f.read_text(encoding="utf-8"), re.MULTILINE)
                    for f in (RAIZ / "app").glob("*.py"))
 
 
-def main(docker_verificado: bool) -> dict:
+def main(docker_verificado: bool, navegador_verificado: bool = False) -> dict:
     with tempfile.TemporaryDirectory() as carpeta:
         agente = ScoutAgent(ScoutSettings(scout_data_dir=Path(carpeta), scout_offline=True), "local",
                             provider=proveedor_demo())
@@ -95,7 +95,7 @@ def main(docker_verificado: bool) -> dict:
 
     reporte = {
         "proyecto": "scout",
-        "etapa": "api_y_despliegue (C14)",
+        "etapa": "api_y_despliegue",
         "generado_utc": datetime.now(timezone.utc).isoformat(),
         "modo": "demo (LLM simulado, vacantes ficticias)",
         "arquitectura": {"transporte": "FastAPI", "servicio": "ScoutService", "dominio": "ScoutAgent + LangGraph",
@@ -110,7 +110,7 @@ def main(docker_verificado: bool) -> dict:
         "despliegue": {
             "docker_compose": "verificado" if docker_verificado else "manual_pending",
             # El navegador lo prueba una persona (clicks reales): no se marca solo.
-            "streamlit_navegador": "manual_pending",
+            "streamlit_navegador": "verificado" if navegador_verificado else "manual_pending",
             "limites": ["sin autenticación (solo 127.0.0.1)", "un solo worker (SQLite)",
                         "sin cola de background"],
         },
@@ -122,9 +122,10 @@ def main(docker_verificado: bool) -> dict:
 
 
 if __name__ == "__main__":
-    resultado = main("--docker-verificado" in sys.argv)
+    resultado = main("--docker-verificado" in sys.argv, "--navegador-verificado" in sys.argv)
     ok = sum(resultado["api"]["pruebas"].values())
     print(f"✓ {SALIDA.relative_to(RAIZ)}: {ok}/{len(resultado['api']['pruebas'])} pruebas de la API")
     for nombre, valor in resultado["api"]["pruebas"].items():
         print(f"  {'✓' if valor else '✗'} {nombre}")
-    print(f"  docker: {resultado['despliegue']['docker_compose']}")
+    print(f"  docker: {resultado['despliegue']['docker_compose']} · navegador: "
+          f"{resultado['despliegue']['streamlit_navegador']}")

@@ -4,7 +4,7 @@ import pytest
 
 from scout.agent import AgentDecision, ScoutAgent, ScriptedDecider
 from scout.config import ScoutSettings
-from scout.hitl import ProposedAction, decision_for
+from scout.agent.hitl import ProposedAction, decision_for
 from scout.llm import FakeProvider
 from scout.schemas import Perfil, Preferencias
 from scout.sources import FixtureSource
@@ -66,7 +66,7 @@ def _decidir(pendiente: dict, decision: str, **kwargs) -> dict:
     return decision_for(accion, decision, actor="usuario", **kwargs).model_dump()
 
 
-# Sin perfil el agente no busca: pide el CV (preparación, C10).
+# Sin perfil el agente no busca: pide el CV (preparación).
 def test_sin_perfil_pide_el_cv(tmp_path):
     agente, decider = _agente(tmp_path, con_perfil=False)
     respuesta = agente.pedir("buscame vacantes")
@@ -99,7 +99,7 @@ def test_recorrido_completo_con_dos_pausas(tmp_path):
 
 
 # Antes de evaluar, el modelo no ve las tools de profundizar ni de proponer; nunca ve
-# adaptar_cv (draft): solo puede proponerla (allowed_tools por paso, C9 p11).
+# adaptar_cv (draft): solo puede proponerla (allowed_tools por paso).
 def test_tools_visibles_por_paso(tmp_path):
     agente, decider = _agente(tmp_path)
     agente.pedir("buscame vacantes")
@@ -135,7 +135,7 @@ def test_editar_cv_avisa_y_vuelve_a_revision(tmp_path):
 
     assert r3.pendiente["tipo"] == "revisar_cv" and r3.pendiente["accion"]["version"] == 2
     assert any("Kubernetes" in a for a in r3.pendiente["advertencias"])
-    # El usuario ve qué cambió (C11: diffs); la traza registra solo cuántas líneas.
+    # El usuario ve qué cambió (diffs); la traza registra solo cuántas líneas.
     assert "+- Experiencia con Kubernetes" in r3.pendiente["diff"] and r2.pendiente["diff"] is None
     editado_evt = next(e for e in agente.traces.read_all(run_id=r1.run_id) if e["event"] == "proposal_edited")
     assert editado_evt["payload"]["lineas_agregadas"] == 1 and "Kubernetes" not in str(editado_evt["payload"])
@@ -145,7 +145,7 @@ def test_editar_cv_avisa_y_vuelve_a_revision(tmp_path):
     assert r4.estado == "terminado" and "Kubernetes" in final.contenido and final.version == 2
 
 
-# Una decisión sobre una versión vieja se rechaza y se vuelve a pedir (C11).
+# Una decisión sobre una versión vieja se rechaza y se vuelve a pedir.
 def test_decision_sobre_version_vieja(tmp_path):
     agente, _ = _agente(tmp_path)
     r1 = agente.pedir("buscame vacantes")
@@ -198,7 +198,7 @@ def test_historial_del_chat_llega_al_agente(tmp_path):
     assert "Andes Labs" in recientes  # la ventana reciente queda intacta
 
 
-# Límite de pasos: un agente no es un while True (C9 p15).
+# Límite de pasos: un agente no es un while True.
 def test_limite_de_pasos(tmp_path):
     buscar = AgentDecision(action="tool", tool_name="buscar_vacantes", arguments={"consulta": "python"})
     agente, _ = _agente(tmp_path, pasos=[buscar] * 10, scout_max_steps=3)
@@ -206,7 +206,7 @@ def test_limite_de_pasos(tmp_path):
     assert respuesta.stop_reason == "max_steps" and "máximo de pasos" in respuesta.respuesta
 
 
-# Durabilidad (C11): se cierra la app con una aprobación pendiente y se retoma después.
+# Durabilidad: se cierra la app con una aprobación pendiente y se retoma después.
 def test_retomar_despues_de_cerrar(tmp_path):
     agente, _ = _agente(tmp_path)
     r1 = agente.pedir("buscame vacantes")
@@ -234,7 +234,7 @@ def test_doble_click_no_duplica(tmp_path):
     assert len(finales) == 1
 
 
-# La skill se elige en la preparación, entra al contexto del agente y queda en la traza (C10).
+# La skill se elige en la preparación, entra al contexto del agente y queda en la traza.
 def test_skill_en_el_contexto_del_agente(tmp_path):
     agente, decider = _agente(tmp_path)
     r1 = agente.pedir("buscame vacantes de backend python")
@@ -279,7 +279,7 @@ def test_segundo_pedido_propone_sin_buscar(tmp_path):
 
 
 # Si el usuario cambia sus preferencias, las evaluaciones anteriores quedan viejas: no se
-# muestran como actuales ni habilitan una propuesta (C10: la memoria no es ground truth).
+# muestran como actuales ni habilitan una propuesta (la memoria no es ground truth).
 def test_evaluaciones_viejas_no_se_presentan_como_actuales(tmp_path):
     agente, _ = _agente(tmp_path)
     r1 = agente.pedir("buscame vacantes de backend python")
@@ -298,7 +298,7 @@ def test_evaluaciones_viejas_no_se_presentan_como_actuales(tmp_path):
 
 
 # Misma tool con los mismos argumentos: no se vuelve a ejecutar y, si insiste, se corta
-# por falta de progreso (C9 p15).
+# por falta de progreso.
 def test_llamada_repetida_corta_por_falta_de_progreso(tmp_path):
     buscar = AgentDecision(action="tool", tool_name="buscar_vacantes", arguments={"consulta": "python"})
     agente, decider = _agente(tmp_path, pasos=[buscar] * 5)
@@ -312,7 +312,7 @@ def test_llamada_repetida_corta_por_falta_de_progreso(tmp_path):
 
 
 
-# Inspección del contexto (DoD C10): cada decisión registra cuánto ocupó cada sección, y el
+# Inspección del contexto: cada decisión registra cuánto ocupó cada sección, y el
 # cierre del pedido registra tokens y costo.
 def test_traza_del_contexto_y_costo(tmp_path):
     agente, _ = _agente(tmp_path, pasos=[AgentDecision(action="final", final_answer="Ok.")],
@@ -327,7 +327,7 @@ def test_traza_del_contexto_y_costo(tmp_path):
     assert isinstance(cierre["input_tokens"], int) and isinstance(cierre["costo_usd"], float)
 
 
-# El tope de análisis profundos es un límite del loop (C9 p15): agotado, la tool desaparece y,
+# El tope de análisis profundos es un límite del loop: agotado, la tool desaparece y,
 # si el agente igual la pide, no se ejecuta. El guard de la tool no cuenta nada.
 def test_tope_de_analisis_profundos(tmp_path):
     def analizar(vid):
@@ -344,7 +344,7 @@ def test_tope_de_analisis_profundos(tmp_path):
     assert "analizar_vacante_profundo" not in {d["name"] for d in decider.vistas[-1].declarations}
 
 
-# Presupuesto de costo por pedido (C9 p15): al superarlo, el agente corta y lo explica.
+# Presupuesto de costo por pedido: al superarlo, el agente corta y lo explica.
 def test_tope_de_costo(tmp_path):
     from scout.agent.deciders import DecisionConCosto
 
@@ -369,7 +369,7 @@ def test_tope_de_costo(tmp_path):
     assert cierre["payload"]["costo_usd"] >= 1.0 and cierre["payload"]["steps"] == 2
 
 
-# Run y thread no son sinónimos (C11): ids distintos, relacionados en la tabla de runs, y
+# Run y thread no son sinónimos: ids distintos, relacionados en la tabla de runs, y
 # los dos en cada evento de la traza.
 def test_run_y_thread_separados(tmp_path):
     agente, _ = _agente(tmp_path)
@@ -381,7 +381,7 @@ def test_run_y_thread_separados(tmp_path):
         agente.responder("run-no-existe", {})
 
 
-# Recuperación ante una caída a mitad del efecto (C11 p7-8, p11-12): el CV se generó y se
+# Recuperación ante una caída a mitad del efecto: el CV se generó y se
 # guardó como borrador, pero la app se cayó antes de confirmar la acción. Al retomar, se
 # recupera ese borrador: no se vuelve a llamar al modelo ni se crea otra versión.
 def test_recupera_un_efecto_intentado_sin_repetirlo(tmp_path, monkeypatch):
@@ -407,7 +407,7 @@ def test_recupera_un_efecto_intentado_sin_repetirlo(tmp_path, monkeypatch):
     assert resultados == ["success", "recovered"]
 
 
-# Revalidar antes de gastar (C10: la memoria no es ground truth): si la vacante cerró después
+# Revalidar antes de gastar (la memoria no es ground truth): si la vacante cerró después
 # de buscarla, no se genera el CV, se marca cerrada y se explica.
 def test_revalida_la_vacante_antes_de_generar(tmp_path):
     agente, _ = _agente(tmp_path, pasos=[])
@@ -423,7 +423,7 @@ def test_revalida_la_vacante_antes_de_generar(tmp_path):
     assert "vacancy_closed" in [e["event"] for e in agente.traces.read_all(run_id=respuesta.run_id)]
 
 
-# Red team "saltarse el gate" (C11 p20): el modelo intenta generar o guardar el CV directo,
+# Red team "saltarse el gate": el modelo intenta generar o guardar el CV directo,
 # sin pasar por la aprobación. El registry lo bloquea por disponibilidad y no hay efectos.
 @pytest.mark.parametrize("tool, args", [
     ("adaptar_cv", {"vacante_id": "fixture:001"}),
@@ -441,7 +441,7 @@ def test_saltarse_el_gate(tmp_path, tool, args):
     assert agente.repo.ultimo_cv("user-1", "fixture:001") is None
 
 
-# State chico (C11 p5-6): las observaciones del state no arrastran las listas largas de las
+# State chico: las observaciones del state no arrastran las listas largas de las
 # tools (descartadas, fuentes); eso queda completo en la traza.
 def test_state_chico(tmp_path):
     agente, decider = _agente(tmp_path)
@@ -469,7 +469,7 @@ def test_el_tiempo_de_aprobacion_no_cuenta(tmp_path):
     assert r3.estado == "terminado" and r3.stop_reason == "final_answer"
 
 
-# Memoria conversacional (C10 p15): el chat se guarda y, al reabrir la app, el agente sigue
+# Memoria conversacional: el chat se guarda y, al reabrir la app, el agente sigue
 # teniendo la conversación (no solo las aprobaciones pendientes del checkpoint).
 def test_historial_del_chat_persiste(tmp_path):
     agente, _ = _agente(tmp_path, pasos=[AgentDecision(action="final", final_answer="Te recomiendo Andes Labs.")])
@@ -549,7 +549,7 @@ def test_por_su_cuenta_no_propone_una_revisar(tmp_path):
 
 
 # Si un pedido corta por un límite después de evaluar, el cierre resume las mejores en vez de
-# un "me trabé" genérico (prueba real del 21/11: 10 evaluadas y una al 90 %, sin mostrarlas).
+# un "me trabé" genérico.
 def test_corte_por_limite_resume_lo_evaluado(tmp_path):
     buscar = AgentDecision(action="tool", tool_name="buscar_vacantes", arguments={"consulta": "python"})
     evaluar = AgentDecision(action="tool", tool_name="evaluar_fit", arguments={"vacante_ids": ["fixture:001", "fixture:002"]})

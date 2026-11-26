@@ -1,14 +1,14 @@
-"""Adaptación del CV a una vacante, con anti-invención en tres capas (PARCIAL_2.md, sección 8.1).
+"""Adaptación del CV a una vacante, con anti-invención en tres capas.
 
 1. **Grounding por construcción**: el modelo no escribe el CV entero. Devuelve una
    estructura (`CVGenerado`) que cita ids del perfil, y el código arma el CV tomando
    empresas, cargos, fechas y nombres de skills **del perfil**. Esos datos no pueden ser
    inventados porque nunca salen del modelo.
-2. **Validador en código** (C7 p13-14): ids citados ⊆ perfil, y en el texto libre
+2. **Validador en código**: ids citados ⊆ perfil, y en el texto libre
    (resumen y bullets) no aparecen términos distintivos (herramientas, siglas,
    certificaciones, nombres propios), años ni porcentajes que no estén en el perfil. Sirve
    para cualquier rubro: no depende de una lista fija de tecnologías.
-3. **Revisor con checklist** (patrón Generator–Critic, C12 p15): una segunda llamada revisa
+3. **Revisor con checklist** (patrón Generator–Critic): una segunda llamada revisa
    exageraciones y relevancia. Si encuentra problemas, se regenera con esa lista, con un
    máximo de vueltas; si persisten, el CV llega al usuario con el aviso.
 
@@ -26,12 +26,12 @@ import unicodedata
 
 from pydantic import BaseModel, Field
 
-from .context import ContextBuilder
-from .llm import LLMProvider
-from .llm.structured import generate_structured, schema_para_prompt
-from .schemas import CVAdaptado, Idioma, Perfil, RevisionCV, Vacante, slugify
-from .security import REGLA_DATOS_NO_INSTRUCCIONES, delimitar
-from .skills_loader import SkillLoader
+from ..context import ContextBuilder
+from ..llm import LLMProvider
+from ..llm.structured import generate_structured, schema_para_prompt
+from ..schemas import CVAdaptado, Idioma, Perfil, RevisionCV, Vacante, slugify
+from ..security import REGLA_DATOS_NO_INSTRUCCIONES, delimitar
+from ..skills_loader import SkillLoader
 
 SKILL = "adaptacion-cv"
 PROMPT_VERSION = "adaptar_cv/v2"
@@ -207,6 +207,17 @@ def _esta_en_el_perfil(termino: str, perfil_txt: str) -> bool:
     return False
 
 
+def _senal_fuerte(palabra: str) -> bool:
+    """Distintiva por algo más que la mayúscula inicial: sigla, mayúscula interna o símbolo (SAP, FastAPI, C#)."""
+    return any(c.isupper() for c in palabra[1:]) or any(c in "#+" for c in palabra) or (
+        "." in palabra.strip(".") and palabra[0].isalpha())
+
+
+def _contiene_tal_cual(termino: str, texto: str) -> bool:
+    """El texto usa el término con las mismas mayúsculas ("Salesforce", no "salesforce")."""
+    return re.search(rf"(?<![\w.#+]){re.escape(termino)}(?![\w#+])", texto) is not None
+
+
 def _contiene_palabra(termino: str, texto_normalizado: str) -> bool:
     return re.search(rf"(?<![\w.#+]){re.escape(_normalizar(termino))}(?![\w#+])", texto_normalizado) is not None
 
@@ -233,7 +244,7 @@ def validar_texto(texto: str, perfil: Perfil, vacante: Vacante | None = None, id
     if vacante is not None:
         candidatos |= {
             t for t in terminos_distintivos(f"{vacante.titulo}\n{vacante.descripcion}", mayuscula_inicial=mayuscula)
-            if _contiene_palabra(t, texto_norm)
+            if _contiene_palabra(t, texto_norm) and (_senal_fuerte(t) or _contiene_tal_cual(t, texto))
         }
     vistos, problemas = set(), []
     for termino in sorted(candidatos, key=str.casefold):
@@ -325,7 +336,7 @@ def validar_cv(generado: CVGenerado, perfil: Perfil, vacante: Vacante | None = N
 
 
 def diff_de_edicion(anterior: str, nuevo: str, version_anterior: int) -> dict:
-    """Qué cambió el usuario al editar el CV (C11 p10, p16: el humano necesita ver diffs).
+    """Qué cambió el usuario al editar el CV (el humano necesita ver diffs).
 
     Returns:
         `texto` (diff unificado para mostrar en pantalla), `agregadas` y `quitadas` (cantidad
@@ -567,7 +578,7 @@ async def adaptar_cv(
         `ResultadoAdaptacion` con el CV y los problemas que hayan quedado sin resolver.
     """
     idioma, aviso_idioma = idioma_del_cv(vacante)
-    # La skill `adaptacion-cv` guía al agente; acá solo se leen sus recursos como datos (C10).
+    # La skill `adaptacion-cv` guía al agente; acá solo se leen sus recursos como datos.
     redactar = skills.load_resource(SKILL, "references/redactar-cv.md")
     reglas = skills.load_resource(SKILL, "references/reglas-cv.md")
     checklist = skills.load_resource(SKILL, "references/checklist-revision.md")

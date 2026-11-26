@@ -2,8 +2,8 @@
 
 Basado en `memory.py` de la Clase 10 (SQLite). Conserva sus garantías:
 - **Write Gate**: no persiste datos sensibles, no confirmados, transitorios ni resultados
-  crudos de tools (C10 p17-19).
-- **Scope**: el aislamiento por usuario lo aplica el store, no el modelo (C10 p20).
+  crudos de tools.
+- **Scope**: el aislamiento por usuario lo aplica el store, no el modelo.
 - **Provenance**: cada recuerdo guarda `source`, `confidence`, `priority` y vigencia.
 - **Supersede**: reemplazar un recuerdo es atómico y preserva el historial.
 
@@ -154,7 +154,7 @@ class MemoryStore:
     @contextmanager
     def _connection(self):
         """Abre una conexión, confirma o revierte la transacción y siempre cierra."""
-        # timeout = espera si otro proceso (la API o la app) está escribiendo (C14: dos procesos).
+        # timeout = espera si otro proceso (la API o la app) está escribiendo (dos procesos).
         conn = sqlite3.connect(self.path, timeout=10)
         conn.row_factory = sqlite3.Row
         try:

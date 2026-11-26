@@ -1,7 +1,7 @@
 """Jerarquía de errores de la capa de modelos.
 
 Basada en `errors.py` de la Clase 3. La regla que sostiene: reintentar únicamente lo que
-podría cambiar al repetir (C3 p17). Configuración e input inválido no se reintentan;
+podría cambiar al repetir. Configuración e input inválido no se reintentan;
 límites de uso, timeouts y fallas temporales sí, con backoff.
 """
 
@@ -38,7 +38,7 @@ class CuotaAgotadaError(LLMError):
     """Se agotó la cuota diaria de la API key (429 con límite "por día"). No se reintenta.
 
     Distinto de `RateLimitError` (límite por minuto): reintentar en segundos no sirve, la cuota
-    se renueva al día siguiente. Visto el 21/11 con el plan gratuito (500 consultas por día).
+    se renueva al día siguiente (en el plan gratuito, 500 consultas por día).
     """
 
 

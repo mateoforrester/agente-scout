@@ -1,8 +1,8 @@
 """Llamadas al LLM con timeout y reintentos acotados.
 
 Basado en `resilience.py` de la Clase 3. Es la única capa que reintenta errores del
-modelo: si cada capa reintentara, una falla se multiplicaría sin control (C12 p18,
-"evitemos retries anidados").
+modelo: si cada capa reintentara, una falla se multiplicaría sin control (sin reintentos
+anidados).
 """
 
 from __future__ import annotations

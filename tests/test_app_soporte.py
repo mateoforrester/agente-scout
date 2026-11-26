@@ -7,7 +7,7 @@ from pypdf import PdfReader
 
 from scout.config import ScoutSettings
 from scout.demo import perfil_demo, proveedor_demo
-from scout.exportar import cv_a_pdf
+from scout.cv.exportar import cv_a_pdf
 from scout.llm import FakeProvider
 from scout.vacante_manual import VacanteManualError, extraer_vacante
 
@@ -63,7 +63,7 @@ def test_vacante_pegada_muy_corta():
 # Modo demo: el recorrido completo funciona sin API key y el CV cita ids reales del perfil.
 def test_modo_demo_recorre_todo(tmp_path):
     from scout.agent import ScoutAgent
-    from scout.hitl import ProposedAction, decision_for
+    from scout.agent.hitl import ProposedAction, decision_for
     from scout.schemas import Preferencias
     from scout.sources import FixtureSource
     from scout.sources.detalle import FixtureDetalleFetcher

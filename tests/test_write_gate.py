@@ -1,4 +1,4 @@
-"""Write Gate medido por separado (C10 p17-18: "medir Write Gate y Retrieve Gate por separado").
+"""Write Gate medido por separado ("medir Write Gate y Retrieve Gate por separado").
 
 Cada caso es un candidato que **no** tiene que llegar a la memoria durable, con el motivo que
 explica el rechazo. El último es el que sí pasa.

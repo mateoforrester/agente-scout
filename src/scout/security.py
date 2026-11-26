@@ -1,13 +1,13 @@
 """Manejo de contenido no confiable: vacantes y CV son datos, no instrucciones.
 
-Defensa en capas de la Clase 2 (p18-21) y la Clase 7 (p14-15):
+Defensa en capas, como en el curso (Clases 2 y 7):
 1. Validar el input antes de mandarlo al modelo (largo, caracteres de control).
 2. Delimitar el contenido externo con etiquetas e indicar que son datos.
 3. Restringir la salida con un schema (lo hace `generate_structured`).
 4. Controlar el uso de la salida en código (policy, reglas de negocio).
 
-`looks_like_instruction_injection` se basa en la función homónima de C7 y es una señal
-extra, **no** la defensa principal: las listas de patrones son fáciles de evadir (C2 p19).
+`looks_like_instruction_injection` es una señal
+extra, **no** la defensa principal: las listas de patrones son fáciles de evadir.
 """
 
 from __future__ import annotations

@@ -17,7 +17,7 @@ def _obs(tool, contenido, ok=True, **metadata):
     return {"tool": tool, "ok": ok, "content": contenido, "metadata": metadata}
 
 
-# El texto respeta el orden de C10 p20 aunque la prioridad decida qué entra.
+# El texto respeta el orden de las secciones aunque la prioridad decida qué entra.
 def test_orden_de_las_secciones():
     texto = armar_contexto_agente(secciones=SECCIONES, objetivo="buscame vacantes", observaciones=[])["text"]
     orden = ["## Skill: busqueda-laboral", "## Perfil", "## Preferencias", "## Vacantes evaluadas recientes",
@@ -27,7 +27,7 @@ def test_orden_de_las_secciones():
     assert posiciones == sorted(posiciones)
 
 
-# Context rot (C10 p14): las observaciones viejas se compactan, las recientes van completas
+# Context rot: las observaciones viejas se compactan, las recientes van completas
 # y una decisión del usuario nunca se pierde, aunque sea vieja.
 def test_compactacion_conserva_las_decisiones():
     largo = "x" * 400

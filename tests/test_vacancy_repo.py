@@ -1,5 +1,5 @@
 from scout.schemas import CVAdaptado, EvaluacionFit, Feedback, ResultadoFit, Vacante
-from scout.vacancy_repo import VacancyRepo
+from scout.memory.vacancy_repo import VacancyRepo
 
 
 def _vacante(vacante_id: str, fuente: str = "himalayas", **overrides) -> Vacante:
@@ -114,7 +114,7 @@ def test_versiones_del_cv(tmp_path):
 def test_migra_una_base_vieja(tmp_path):
     import sqlite3
 
-    from scout.vacancy_repo import VacancyRepo
+    from scout.memory.vacancy_repo import VacancyRepo
 
     path = tmp_path / "vieja.sqlite"
     with sqlite3.connect(path) as conn:
@@ -134,7 +134,7 @@ def test_migra_una_base_vieja(tmp_path):
 
 def test_cvs_finales_uno_por_vacante(tmp_path):
     from scout.schemas import CVAdaptado
-    from scout.vacancy_repo import VacancyRepo
+    from scout.memory.vacancy_repo import VacancyRepo
 
     repo = VacancyRepo(tmp_path / "v.sqlite")
     for vid, version, estado in [("v1", 1, "final"), ("v1", 2, "final"), ("v2", 1, "borrador"), ("v3", 1, "final")]:

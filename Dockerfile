@@ -1,5 +1,5 @@
 # Imagen de Scout: la misma para la API (FastAPI) y la interfaz (Streamlit), como
-# Dockerfile.class14 del curso (C14 p27-28). Compose elige el comando de cada servicio.
+# el Dockerfile del curso (Clase 14). Compose elige el comando de cada servicio.
 FROM python:3.12-slim
 
 WORKDIR /app
@@ -17,7 +17,7 @@ COPY .streamlit/ /app/.streamlit/
 COPY data/fixtures/ /app/data/fixtures/
 
 # Los datos de runtime (memoria, checkpoints, trazas) van a /app/runtime, que Compose monta
-# como volumen: sobreviven aunque se reemplace el contenedor (C14 p27, p29).
+# como volumen: sobreviven aunque se reemplace el contenedor.
 ENV PYTHONPATH=/app/src \
     PYTHONUNBUFFERED=1 \
     SCOUT_DATA_DIR=/app/runtime
@@ -28,5 +28,5 @@ USER scout
 
 EXPOSE 8000 8501
 
-# Un solo worker: SQLite + un lock por proceso (C14 p17: persistir no es soportar concurrencia ilimitada).
+# Un solo worker: SQLite + un lock por proceso (persistir no es soportar concurrencia ilimitada).
 CMD ["uvicorn", "scout.api:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]

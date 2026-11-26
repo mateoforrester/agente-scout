@@ -1,12 +1,11 @@
 """Fuente offline con vacantes ficticias congeladas (`data/fixtures/vacantes.json`).
 
 Se usa en tests, en la demo sin internet (`SCOUT_OFFLINE=1`) y como base del dataset de
-evaluación. Son datos inventados: nunca vacantes ni personas reales (C5 p31).
+evaluación. Son datos inventados: nunca vacantes ni personas reales.
 
 Fechas: el contenido está congelado, pero las fechas de publicación se corren para que la más
 nueva sea de **ayer**, conservando la distancia entre ellas. Si no, el filtro de "últimos N días"
-deja afuera todas las vacantes con el paso del tiempo y la demo deja de funcionar (bug real del
-16/11). Un test que fija su propio reloj puede pedir las fechas originales (`fechas_relativas=False`).
+deja afuera todas las vacantes con el paso del tiempo y la demo deja de funcionar. Un test que fija su propio reloj puede pedir las fechas originales (`fechas_relativas=False`).
 """
 
 from __future__ import annotations

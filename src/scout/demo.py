@@ -1,8 +1,7 @@
 """Modo demo sin API key: un LLM simulado para recorrer la app completa offline.
 
-La consigna pide que otra persona pueda clonar el repo y correrlo. Sin `GEMINI_API_KEY`, la app
-usa este proveedor (un `FakeProvider` del curso, C3: *"un fake permite probar sin invocar el
-modelo real"*) con el `OfflineDecider` y las vacantes ficticias.
+Para que cualquiera pueda clonar el repo y correrlo: sin `GEMINI_API_KEY`, la app usa este
+proveedor (un `FakeProvider`, que permite probar sin invocar el modelo real) con el `OfflineDecider` y las vacantes ficticias.
 
 No es el agente real: responde JSON válido según qué prompt recibe, con reglas simples
 derivadas del propio prompt (por ejemplo, el fit sale de cuántas habilidades del perfil aparecen

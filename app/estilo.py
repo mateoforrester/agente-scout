@@ -43,8 +43,6 @@ CSS = """
 .sc-chip {font-size:.74rem;padding:.12rem .55rem;border-radius:999px;border:1px solid rgba(148,163,184,.5);
   white-space:nowrap}
 .sc-chip b {font-weight:700}
-.sc-chip.clase {opacity:.45}
-.sc-chip.clase.activa {opacity:1;border-color:rgba(37,99,235,.55);background:rgba(37,99,235,.12)}
 .sc-traza {font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.76rem;line-height:1.55}
 .sc-traza .linea {padding:.05rem 0;border-bottom:1px dashed rgba(148,163,184,.25)}
 .sc-traza .hora {opacity:.55;margin-right:.4rem}

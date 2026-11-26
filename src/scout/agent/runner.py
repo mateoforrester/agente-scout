@@ -6,8 +6,7 @@
 - `pendientes()`: pedidos esperando una decisión (se recuperan aunque se haya cerrado la app).
 
 Progreso en vivo: `pedir`, `adaptar_cv` y `responder` aceptan `al_progresar`. Si se pasa, el
-grafo corre con `graph.stream(stream_mode=["custom", "updates"])` (como `main.py` del agente de
-referencia de C13) y cada evento llega a esa función mientras el agente trabaja; la respuesta
+grafo corre con `graph.stream(stream_mode=["custom", "updates"])` y cada evento llega a esa función mientras el agente trabaja; la respuesta
 final es la misma que con `invoke`.
 
 Cada pedido tiene su propio thread: así varias propuestas pueden quedar pendientes a la vez
@@ -40,7 +39,7 @@ from ..tools.analizar_vacante import crear_analizar_vacante
 from ..tools.buscar_vacantes import crear_buscar_vacantes
 from ..tools.evaluar_fit import crear_evaluar_fit
 from ..tools.proponer_adaptar_cv import crear_proponer_adaptar_cv
-from ..vacancy_repo import VacancyRepo
+from ..memory.vacancy_repo import VacancyRepo
 from .deciders import Decider, GeminiDecider, OfflineDecider
 from .graph import AgentDeps, build_graph
 
@@ -86,7 +85,7 @@ class ScoutAgent:
         self.repo = VacancyRepo(settings.vacancy_db_path)
         self.traces = JsonlTraceStore(settings.trace_path)
         self.provider = provider or build_provider(settings)
-        # Routing de modelo (C4): el CV puede usar otro modelo. Un provider inyectado (tests) se usa para todo.
+        # Routing de modelo: el CV puede usar otro modelo. Un provider inyectado (tests) se usa para todo.
         self.cv_provider = provider or (
             self.provider if settings.modelo_cv == settings.default_model
             else build_provider(settings, model=settings.modelo_cv)
@@ -139,7 +138,7 @@ class ScoutAgent:
 
         self._conn = None
         if checkpointer is None:
-            # WAL + timeout: la API y la app de Streamlit pueden abrir el mismo checkpointer (C14).
+            # WAL + timeout: la API y la app de Streamlit pueden abrir el mismo checkpointer.
             self._conn = sqlite3.connect(settings.checkpoint_db_path, check_same_thread=False, timeout=10)
             self._conn.execute("PRAGMA journal_mode=WAL")
             checkpointer = SqliteSaver(self._conn)
@@ -191,7 +190,7 @@ class ScoutAgent:
 
         Cada evento trae su `tipo` (ver `progreso.py`): `progreso` (aviso legible), `nodo`
         (corriendo / hecho / esperando / error), `skill`, `modelo` y `tool`. Los emiten los nodos
-        del grafo mientras trabajan (`stream_mode="custom"`, como el agente de referencia de C13).
+        del grafo mientras trabajan (`stream_mode="custom"`).
         """
         if al_progresar is None:
             return self.graph.invoke(entrada, config)
@@ -230,7 +229,7 @@ class ScoutAgent:
         Args:
             objetivo: Mensaje del usuario.
             historial: Mensajes previos del chat (`role`, `content`). Si no se pasa, se usa
-                el historial guardado. Se compacta antes de pasarlo al agente (C10 p20):
+                el historial guardado. Se compacta antes de pasarlo al agente:
                 resumen de lo viejo + ventana reciente intacta.
             conversacion_id: Conversación (sesión) del pedido. El agente ve solo el chat de esa
                 conversación; perfil, preferencias y vacantes evaluadas son del usuario.
@@ -273,7 +272,7 @@ class ScoutAgent:
         return self._respuesta(run_id, output)
 
     def reanudar(self, run_id: str) -> RespuestaAgente:
-        """Retoma un pedido que se cortó por una caída, desde su último checkpoint (C11 p7-8).
+        """Retoma un pedido que se cortó por una caída, desde su último checkpoint.
 
         Si se había empezado un efecto (generar o guardar el CV), el registro de acciones
         evita repetirlo: primero se busca el resultado que dejó.

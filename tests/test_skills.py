@@ -7,7 +7,7 @@ from scout.skills_loader import SkillLoader
 SKILLS = SkillLoader(Path(__file__).resolve().parents[1] / "skills")
 
 
-# El selector de la clase elige la skill por el pedido, de cualquier rubro (C10 p11).
+# El selector de la clase elige la skill por el pedido, de cualquier rubro.
 @pytest.mark.parametrize("pedido, esperada", [
     ("buscame vacantes de backend python", "busqueda-laboral"),
     ("hay trabajo de atención al cliente remoto?", "busqueda-laboral"),
@@ -39,7 +39,7 @@ def test_fallback_por_empate(tmp_path):
     assert [c["name"] for c in seleccion.candidates] == ["skill-a", "skill-b"]
 
 
-# Las skills reales cumplen la anatomía de C10: versión, tool hints, recursos que existen,
+# Las skills reales cumplen su anatomía: versión, tool hints, recursos que existen,
 # ejemplos y frontera ("No usar para").
 @pytest.mark.parametrize("nombre", ["busqueda-laboral", "adaptacion-cv"])
 def test_anatomia_de_las_skills(nombre):

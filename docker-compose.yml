@@ -1,4 +1,4 @@
-# Scout con Docker Compose (C14 p26-29): la API y la interfaz, la misma imagen, un volumen.
+# Scout con Docker Compose: la API y la interfaz, la misma imagen, un volumen.
 # Requiere Docker Compose 2.24 o más nuevo (`docker compose version`).
 #
 #   docker compose up --build -d     # levanta todo
@@ -25,7 +25,7 @@ services:
     ports:
       # Solo desde esta computadora (la API no tiene autenticación).
       - "127.0.0.1:${SCOUT_API_PORT:-8000}:8000"
-    # Solo la API guarda datos (C14 p27: "el volumen guarda únicamente el State").
+    # Solo la API guarda datos.
     volumes:
       - scout_runtime:/app/runtime
     healthcheck:
@@ -40,7 +40,7 @@ services:
     command: ["streamlit", "run", "app/streamlit_app.py", "--server.address=0.0.0.0", "--server.port=8501",
               "--server.headless=true", "--browser.gatherUsageStats=false"]
     environment:
-      # Dentro de la red de Compose, "api" es el nombre del servicio (no localhost, C14 p28).
+      # Dentro de la red de Compose, "api" es el nombre del servicio (no localhost).
       SCOUT_API_URL: http://api:8000
     ports:
       - "127.0.0.1:${SCOUT_UI_PORT:-8501}:8501"

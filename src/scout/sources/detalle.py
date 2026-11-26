@@ -1,9 +1,9 @@
 """Lectura del detalle completo de una vacante (página pública).
 
 Lo usa `analizar_vacante_profundo` para buscar datos que la API no trajo. Sigue el mismo
-contrato de errores que las fuentes (C13 p33): una página caída es un error con código,
+contrato de errores que las fuentes: una página caída es un error con código,
 y una página que responde 404/410 significa que la vacante ya no está publicada
-(revalidar antes de actuar, C10 p19: "memory no es ground truth").
+(revalidar antes de actuar: lo guardado no es la verdad actual).
 """
 
 from __future__ import annotations

@@ -45,7 +45,7 @@ def test_draft_oculta_sin_aprobacion():
     assert [d["name"] for d in declarations] == ["buscar"]
 
 
-# Aunque el modelo la proponga igual, la llamada se bloquea: "nunca probar igual" (C9 p13).
+# Aunque el modelo la proponga igual, la llamada se bloquea: "nunca probar igual".
 def test_tool_no_disponible_se_bloquea():
     resultado = _run(_registry(), "adaptar_cv", {"vacante_id": "v1"})
     assert not resultado.ok and resultado.metadata["error_type"] == "unavailable_tool"
@@ -102,8 +102,8 @@ def test_reintento_de_error_transitorio():
     assert resultado.ok and resultado.metadata["attempt"] == 2
 
 
-# Contrato uniforme (C9 p10): toda observation trae status y error_code, venga de la tool o
-# del registry, y la decisión de autorización queda registrada (C9 p14).
+# Contrato uniforme: toda observation trae status y error_code, venga de la tool o
+# del registry, y la decisión de autorización queda registrada.
 def test_contrato_uniforme_y_autorizacion_en_la_salida():
     registry, policy = _registry(), ToolPolicy()
     contexto = ExecutionContext(user_id="u1", allow_drafts=True)

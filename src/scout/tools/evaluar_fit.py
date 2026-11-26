@@ -1,14 +1,14 @@
-"""Tool `evaluar_fit` (PARCIAL_2.md, sección 4.2).
+"""Tool `evaluar_fit`.
 
 Evalúa un lote de vacantes contra el perfil del candidato:
 1. **Suficiencia antes del LLM**: una vacante sin descripción suficiente queda
-   `NO_EVALUABLE` sin gastar una llamada (C7 p9-11).
+   `NO_EVALUABLE` sin gastar una llamada.
 2. **Contexto con presupuesto**: procedimiento y rúbrica leídos como recursos de la skill
-   `busqueda-laboral` (la skill guía al agente; la tool lee sus recursos como datos, C10) +
-   perfil + preferencias + vacante delimitada como dato no confiable (C2 p18-21, C10 p13).
-3. **Salida estructurada** validada y reparada una vez (C2 p15, p25-26).
-4. **Reglas en código**: restricciones duras, datos faltantes y recomendación (C2 p17).
-5. El lote se evalúa en paralelo con un semáforo global (C3 p10, C12 p27).
+   `busqueda-laboral` (la skill guía al agente; la tool lee sus recursos como datos) +
+   perfil + preferencias + vacante delimitada como dato no confiable.
+3. **Salida estructurada** validada y reparada una vez.
+4. **Reglas en código**: restricciones duras, datos faltantes y recomendación.
+5. El lote se evalúa en paralelo con un semáforo global.
 6. **Reutilización decidida por el código**: si una vacante ya se evaluó con el mismo perfil,
    las mismas preferencias, los mismos datos de la vacante y la misma versión de la rúbrica y
    del prompt (`huella_evaluacion`), se reutiliza sin llamar al modelo. Si algo cambió, se
@@ -33,13 +33,13 @@ from ..llm.structured import generate_structured, schema_para_prompt
 from ..schemas import EvaluacionFit, Perfil, Preferencias, ResultadoFit, Vacante, huella_candidato, huella_evaluacion
 from ..security import REGLA_DATOS_NO_INSTRUCCIONES, delimitar, looks_like_instruction_injection
 from ..skills_loader import SkillLoader
-from ..vacancy_repo import VacancyRepo
+from ..memory.vacancy_repo import VacancyRepo
 from .analizar_vacante import FUENTES_SIN_DETALLE
 from .base import ExecutionContext, Tool, ToolResult, deadline_interno
 
 SKILL = "busqueda-laboral"
 PROMPT_VERSION = "evaluar_fit/v2"
-# Un lote de hasta 10 vacantes con concurrencia 4 y reintentos (PARCIAL_2.md §10).
+# Un lote de hasta 10 vacantes con concurrencia 4 y reintentos.
 TIMEOUT_S = 90.0
 
 DESCRIPCION = (
@@ -66,8 +66,8 @@ class EvaluarFitArgs(BaseModel):
     def _limpiar_ids(cls, ids: list[str]) -> list[str]:
         """Tolera errores de tipeo del modelo: espacios, comas o comillas pegadas, y repetidos.
 
-        Visto en una corrida real (20/11): `"himalayas:71869ae62098,"`. Solo se limpia la forma; un
-        id que no existe se sigue rechazando en el guard.
+        Por ejemplo, `"himalayas:71869ae62098,"`. Solo se limpia la forma; un id que no existe se
+        sigue rechazando en el guard.
         """
         limpios = [i.strip().strip(",;.\"'").strip() for i in ids]
         return list(dict.fromkeys(i for i in limpios if i))
@@ -114,7 +114,7 @@ def _vacante_para_prompt(vacante: Vacante) -> str:
 
 
 def armar_prompt(vacante: Vacante, perfil: Perfil, prefs: Preferencias | None, procedimiento: str, rubrica: str) -> dict:
-    """Arma el contexto con presupuesto por sección (C10 p13, p18).
+    """Arma el contexto con presupuesto por sección.
 
     Returns:
         El resultado de `ContextBuilder.build()`: texto y detalle de cada sección.
@@ -288,7 +288,7 @@ def crear_evaluar_fit(
         )
 
     def autorizar(context: ExecutionContext, args: dict) -> str | None:
-        """Re-autorización de la llamada concreta (C9 p11): dueño, perfil y vacantes existentes."""
+        """Re-autorización de la llamada concreta: dueño, perfil y vacantes existentes."""
         if context.user_id != user_id:
             return "La sesión no corresponde a este usuario."
         if cargar_perfil() is None:

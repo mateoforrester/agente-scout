@@ -1,16 +1,16 @@
-"""Servicio de aplicación de Scout: las operaciones del caso de uso, para cualquier cliente (C14).
+"""Servicio de aplicación de Scout: las operaciones del caso de uso, para cualquier cliente.
 
 Es el **servicio adaptador** de la Clase 14 (`CourseApplication` de `class14_service.py`): ofrece
 lo que una persona hace con Scout —conversar, cargar el CV, pedir, decidir, dar feedback, bajar
 el CV, inspeccionar— y **no implementa HTTP** (eso es `api.py`) ni inventa otra máquina de estados:
 
-- el agente (`ScoutAgent`) y su grafo de LangGraph deciden y ejecutan (C9-C11);
+- el agente (`ScoutAgent`) y su grafo de LangGraph deciden y ejecutan;
 - `Conversacion` deja todo como mensajes del chat;
-- las transiciones de aprobación son las de `hitl.py` (C11): acá solo se rechaza antes una
-  decisión que ya se sabe obsoleta, para responder 409 (C14 p20).
+- las transiciones de aprobación son las de `agent/hitl.py`: acá solo se rechaza antes una
+  decisión que ya se sabe obsoleta, para responder 409.
 
-La interfaz (Streamlit) no importa nada de esto: llama a la API, que llama a este servicio
-(C14 p5, p24). Se prueba sin levantar ningún servidor (C14, "Comprobación 2").
+La interfaz (Streamlit) no importa nada de esto: llama a la API, que llama a este servicio.
+Se prueba sin levantar ningún servidor.
 """
 
 from __future__ import annotations
@@ -29,8 +29,8 @@ from .chat import Conversacion
 from .config import ScoutSettings
 from .demo import perfil_demo
 from .agent.graph import NODOS_INFO
-from .exportar import cv_a_pdf
-from .hitl import DecisionMismatchError, HumanDecision, ProposedAction
+from .cv.exportar import cv_a_pdf
+from .agent.hitl import DecisionMismatchError, HumanDecision, ProposedAction
 from .schemas import Perfil, Preferencias
 from .vacante_manual import VacanteManualError
 
@@ -71,7 +71,7 @@ class ModeloNoDisponibleError(RuntimeError):
 
 
 class NoListoError(RuntimeError):
-    """El servicio no puede atender todavía (readiness, C14 p29)."""
+    """El servicio no puede atender todavía (readiness)."""
 
 
 def _sin_contacto(mensaje: dict) -> dict:
@@ -98,9 +98,9 @@ class ScoutService:
         self.agente = self.armado.agente
         self.user_id = self.agente.user_id
         self.repo = self.agente.repo
-        # Un solo worker: SQLite + un lock por proceso (C14 p17: persistir no es concurrencia ilimitada).
+        # Un solo worker: SQLite + un lock por proceso (persistir no es concurrencia ilimitada).
         self.lock = threading.RLock()
-        # Datos de versiones anteriores sin conversación: se migran una vez, no en un GET (C14 p12).
+        # Datos de versiones anteriores sin conversación: se migran una vez, no en un GET.
         self.repo.migrar_sin_conversacion(self.user_id)
 
     def close(self, *, espera_s: float = 30.0) -> None:
@@ -117,7 +117,7 @@ class ScoutService:
     # -- salud -------------------------------------------------------------
 
     def listo(self) -> dict:
-        """Readiness: verifica contratos, no solo que existan archivos (C14 celda 5, C13 celda 3)."""
+        """Readiness: verifica contratos (skills, bases, API key), no solo que existan archivos."""
         problemas = []
         carpeta = self.agente.settings.scout_data_dir
         if not os.access(carpeta, os.W_OK):
@@ -145,7 +145,7 @@ class ScoutService:
                 "skills": skills}
 
     def arquitectura(self) -> dict:
-        """Qué hay adentro, leído del código que corre (como `/api/architecture` de `agente_c13`)."""
+        """Qué hay adentro, leído del código que corre (no se escribe a mano)."""
         grafo = self.agente.graph.get_graph()
         nodos = [n for n in grafo.nodes if not n.startswith("__")]
         return {
@@ -206,7 +206,7 @@ class ScoutService:
         """El chat, con lo que la interfaz necesita para dibujarlo. Solo lee (un GET no cambia estado).
 
         Cada mensaje suma `respondida` (ya tuvo respuesta: sin botones) y `activo` (si es la
-        propuesta o el CV que espera decisión: la pausa con su versión y hash, C14 p18).
+        propuesta o el CV que espera decisión: la pausa con su versión y hash).
         """
         conversacion = self._conversacion(conv_id)
         mensajes = conversacion.mensajes(limite=limite)
@@ -229,7 +229,7 @@ class ScoutService:
             raise TransicionInvalidaError("Ese mensaje ya se respondió")
         return mensaje
 
-    # -- perfil: CV → borrador → confirmación (Write Gate, C10) -------------------
+    # -- perfil: CV → borrador → confirmación (Write Gate) -------------------
 
     def cargar_cv(self, conv_id: str, nombre: str, contenido: bytes) -> None:
         """CV adjunto: se leen PDF o DOCX de hasta 10 MB; un archivo ilegible queda como mensaje amable."""
@@ -281,7 +281,7 @@ class ScoutService:
     # -- pedidos (runs) ------------------------------------------------------
 
     def pedir(self, conv_id: str, texto: str, *, al_progresar: Callable[[dict], None] | None = None) -> dict:
-        """Mensaje del usuario: el agente trabaja hasta terminar o pausar (no hay cola, C14 p23)."""
+        """Mensaje del usuario: el agente trabaja hasta terminar o pausar (no hay cola)."""
         with self.lock:
             conversacion = self._conversacion(conv_id)
             respuesta = conversacion.pedir(texto, al_progresar=al_progresar)
@@ -303,7 +303,7 @@ class ScoutService:
             raise KeyError(run_id)
 
     def leer_run(self, run_id: str) -> dict:
-        """Snapshot del pedido: cómo está ahora (C14 p17). No modifica nada."""
+        """Snapshot del pedido: cómo está ahora. No modifica nada."""
         self._verificar_run(run_id)
         snapshot = self.agente.estado(run_id)
         valores = snapshot["values"]
@@ -336,7 +336,7 @@ class ScoutService:
 
     @staticmethod
     def _pendiente_publico(pendiente: dict | None) -> dict | None:
-        """La pausa con lo que hace falta para decidir: identidad, versión y hash (C14 p18).
+        """La pausa con lo que hace falta para decidir: identidad, versión y hash.
 
         En la revisión del CV va el contenido: es lo que la persona tiene que ver para decidir
         (incluye el encabezado con su contacto, porque es su CV).
@@ -364,9 +364,9 @@ class ScoutService:
                 al_progresar: Callable[[dict], None] | None = None) -> dict:
         """Aplica aprobar / editar / rechazar sobre la pausa vigente.
 
-        Antes de reanudar se valida, como `resume` de C14: si no hay pausa → transición
+        Antes de reanudar se valida: si no hay pausa → transición
         inválida; si la decisión no cita la acción, versión y hash vigentes → obsoleta (409).
-        La validación definitiva la vuelve a hacer el grafo con `apply_human_decision` (C11).
+        La validación definitiva la vuelve a hacer el grafo con `apply_human_decision`.
         """
         with self.lock:
             self._verificar_run(run_id)
@@ -498,7 +498,7 @@ class ScoutService:
     def inspeccion(self, conv_id: str) -> dict:
         """Lo que muestra el panel "🔍 Qué está haciendo Scout", del último pedido de la conversación.
 
-        Todo sale de la traza y del checkpoint: el panel solo observa (como el laboratorio de C13).
+        Todo sale de la traza y del checkpoint: el panel solo observa.
         """
         self._conversacion(conv_id)
         memoria = inspeccion.memoria_legible(self.agente.memory)
@@ -509,7 +509,7 @@ class ScoutService:
         fuera = [e for e in self.agente.traces.read_all() if e["run_id"] in operaciones] if operaciones else []
         vacio = {"run_id": None, "thread_id": None, "objetivo": None, "traza": [], "estado": None, "contexto": None,
                  "memoria": memoria, "grafo": inspeccion.estado_del_grafo([], nodos=nodos), "modelo": [],
-                 "resumen": None, "clases": {c: False for c in inspeccion.CLASES}, "decidido_por": [],
+                 "resumen": None, "decidido_por": [],
                  "pedidos": self.pedidos(conv_id), "fuera_del_agente": inspeccion.traza_legible(fuera)}
         if run_id is None:
             return vacio
@@ -524,7 +524,6 @@ class ScoutService:
                 "grafo": inspeccion.estado_del_grafo(eventos, nodos=nodos, proximos=snapshot["next"]),
                 "modelo": inspeccion.llamadas_al_modelo(eventos),
                 "resumen": inspeccion.resumen_del_pedido(eventos, estado),
-                "clases": inspeccion.clases_en_uso(eventos),
                 "decidido_por": inspeccion.decidido_por(eventos)}
 
     def _borrar_rastro_de_runs(self, run_ids: list[str]) -> None:

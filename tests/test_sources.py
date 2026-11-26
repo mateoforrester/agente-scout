@@ -106,7 +106,7 @@ def test_himalayas_envia_pais_del_usuario():
     assert vistos["country"] == "AR"
 
 
-# Error ≠ falta de información (C13): fuente caída, límite de uso y respuesta rara
+# Error ≠ falta de información: fuente caída, límite de uso y respuesta rara
 # devuelven failed con un error_code, nunca "cero vacantes" como si estuviera todo bien.
 def test_fallas_de_fuente_tienen_error_code():
     def timeout(request):

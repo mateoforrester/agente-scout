@@ -1,6 +1,6 @@
 """Contrato de Human-in-the-Loop: propuestas versionadas y decisiones humanas.
 
-Basado en `hitl.py` de la Clase 11. Conserva sus garantías (C11 p9-15):
+Basado en `hitl.py` de la Clase 11. Conserva sus garantías:
 - Una aprobación autoriza **una propuesta concreta** (`action_id` + versión + `args_hash`),
   no "todo el run": una decisión sobre una versión vieja se rechaza.
 - **Edit** crea una versión nueva que vuelve a revisión; nunca equivale a aprobar.

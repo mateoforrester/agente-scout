@@ -23,7 +23,7 @@ def test_json_valido():
     assert resultado.value.fit == 80 and not resultado.repaired
 
 
-# Si la forma es inválida, se repara una vez pidiendo corregir esos errores (C2).
+# Si la forma es inválida, se repara una vez pidiendo corregir esos errores.
 def test_repara_una_vez():
     provider = FakeProvider(responses=['{"fit": "alto"}', '{"fit": 70, "motivo": "ok"}'])
     resultado = _run(provider)

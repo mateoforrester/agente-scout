@@ -1,30 +1,30 @@
-"""Grafo del agente con LangGraph (PARCIAL_2.md, sección 3).
+"""Grafo del agente con LangGraph.
 
-Estructura en las tres etapas de C10 (p22) — preparación, ejecución y persistencia —
-envolviendo el Agent Loop de C9, con el patrón de HITL durable de C11:
+Estructura en tres etapas — preparación, ejecución y persistencia — envolviendo el Agent Loop
+de la Clase 9, con aprobaciones humanas que sobreviven a un reinicio (checkpoints):
 
     preparar → decidir ⇄ ejecutar_tool
                   └─ proponer → aprobar_intencion (interrupt) → policy_intencion
                        → generar_cv → revisar_cv (interrupt) → guardar_cv → decidir
     decidir (final o límite) → persistir → END
 
-Skills (C10 p5-8, p22): en `preparar` se elige la skill del pedido (`busqueda-laboral` o
+Skills: en `preparar` se elige la skill del pedido (`busqueda-laboral` o
 `adaptacion-cv`, con fallback explícito) y su cuerpo entra al contexto del agente. La skill
 guía al agente; el agente usa las tools.
 
-Decisiones de diseño (C11 p9-15):
+Decisiones de diseño:
 - El `interrupt()` vive solo en los nodos de revisión: al reanudar, LangGraph re-ejecuta
   ese nodo desde el principio, así que antes del interrupt no hay efectos.
 - Aprobar no es ejecutar: después de cada aprobación la policy vuelve a autorizar.
 - Editar crea una versión nueva y vuelve a revisión; la edición del usuario no vuelve al
   generador (no se pisa lo que escribió).
 - Cada efecto pasa por el registro de acciones (idempotencia): un doble click no repite.
-- Límites explícitos de pasos, tool calls y tiempo (C9 p15).
+- Límites explícitos de pasos, tool calls y tiempo.
 - Mínimo privilegio por skill: el modelo solo ve las tools que la skill declara en
-  `tool-hints` (como `allowed_tools` de las skills del agente de referencia de C13), además
+  `tool-hints`, además
   de las que permite el estado del pedido. Una llamada a otra tool no se ejecuta.
 - Progreso en vivo (`progreso.emitir`): cada nodo avisa qué está haciendo; quien corre el
-  grafo en modo stream lo ve al instante (como `agente_c13/app/events.py`).
+  grafo en modo stream lo ve al instante.
 """
 
 from __future__ import annotations
@@ -39,8 +39,8 @@ from langgraph.errors import GraphInterrupt
 from langgraph.types import interrupt
 from pydantic import ValidationError
 
-from ..cv import diff_de_edicion, validar_edicion
-from ..hitl import DecisionMismatchError, ProposedAction, apply_human_decision, build_action, canonical_hash
+from ..cv.adaptacion import diff_de_edicion, validar_edicion
+from .hitl import DecisionMismatchError, ProposedAction, apply_human_decision, build_action, canonical_hash
 from ..llm.errors import CuotaAgotadaError, LLMError, mensaje_para_el_usuario
 from ..memory import CandidateMemory
 from ..observability import JsonlTraceStore, sanitize_for_trace
@@ -50,14 +50,14 @@ from ..skills_loader import SkillLoader
 from ..sources.detalle import DetalleFetcher
 from ..tools import ExecutionContext, ToolCall, ToolPolicy, ToolRegistry
 from ..tools.analizar_vacante import FUENTES_SIN_DETALLE
-from ..vacancy_repo import VacancyRepo
+from ..memory.vacancy_repo import VacancyRepo
 from ..observability import costo_usd
 from .contexto import armar_contexto_agente, resumen_para_traza
 from .deciders import Decider, VistaDecider
 from .progreso import emitir, emitir_evento, mensaje_de_tool, motivo_skill
 
 # Tools que solo tienen sentido si hay vacantes evaluadas, en este pedido o en uno anterior
-# (allowed_tools por paso, C9 p11).
+# (allowed_tools por paso).
 _TOOLS_POST_EVALUACION = {"analizar_vacante_profundo", "proponer_adaptar_cv"}
 
 # Campos de la metadata de una tool que se conservan en el state (el resto, solo en la traza).
@@ -66,19 +66,16 @@ _METADATA_EN_STATE = (
     "rechazada", "decision_usuario", "cv_final", "cv_version",
 )
 
-# Llamadas repetidas permitidas antes de cortar por falta de progreso (C9 p15).
+# Llamadas repetidas permitidas antes de cortar por falta de progreso.
 MAX_REPETICIONES = 2
 
-# Skill que se carga si el selector no encuentra una clara (fallback explícito, C10 p11).
+# Skill que se carga si el selector no encuentra una clara (fallback explícito).
 SKILL_POR_DEFECTO = "busqueda-laboral"
 # El botón "Adaptar CV" no pasa por el selector: el pedido ya dice qué skill corresponde.
 SKILL_PEDIDO_EXPLICITO = "adaptacion-cv"
 
-# Clase del curso que muestra cada tool, además de C9 (los chips del panel en vivo; la interfaz no
-# conoce nombres de tools: el dato viaja en el evento).
-_CLASE_DE_TOOL = {"buscar_vacantes": "C13 Fuentes", "adaptar_cv": "C12 Generador–Revisor"}
 
-# Ficha de cada nodo, junto al código que describe (como `nodeInfo` del laboratorio de C13).
+# Ficha de cada nodo, junto al código que describe.
 # La muestra el panel "Qué está haciendo Scout" al elegir un nodo. Un test exige que cada nodo
 # del grafo tenga la suya, así no se desactualiza. `decide`: quién toma la decisión en ese nodo.
 NODOS_INFO: dict[str, dict[str, str]] = {
@@ -87,48 +84,48 @@ NODOS_INFO: dict[str, dict[str, str]] = {
         "subtitulo": "carga perfil y elige la skill",
         "que_hace": "Lee el perfil y las preferencias confirmadas, elige la skill del pedido y arma lo fijo del "
                     "contexto. Sin perfil o con preferencias vencidas, termina pidiéndolas.",
-        "decide": "código", "archivo": "src/scout/agent/graph.py · preparar()", "clase": "C10 (preparación, skills)",
+        "decide": "código", "archivo": "src/scout/agent/graph.py · preparar()",
     },
     "decidir": {
         "fila": 1, "lado": "centro",
         "subtitulo": "elige la próxima tool",
         "que_hace": "El modelo lee el contexto armado con presupuesto y elige la próxima tool o termina. Antes, el "
                     "código revisa los límites (pasos, tools, tiempo, costo) y qué tools puede ver.",
-        "decide": "modelo", "archivo": "src/scout/agent/graph.py · decidir()", "clase": "C9 (agent loop), C10 (contexto)",
+        "decide": "modelo", "archivo": "src/scout/agent/graph.py · decidir()",
     },
     "ejecutar_tool": {
         "fila": 2, "lado": "centro",
         "subtitulo": "registry + policy",
         "que_hace": "Ejecuta la tool elegida por el registry: valida los argumentos, autoriza con la policy y "
                     "guarda la observación. Una tool que no se ofreció o repetida no se ejecuta.",
-        "decide": "código", "archivo": "src/scout/agent/graph.py · ejecutar_tool()", "clase": "C9 (tools, registry, policy)",
+        "decide": "código", "archivo": "src/scout/agent/graph.py · ejecutar_tool()",
     },
     "pedido_explicito": {
         "fila": 0, "lado": "costado",
         "subtitulo": "botón Adaptar CV",
         "que_hace": "El usuario pidió adaptar el CV con el botón: el pedido cuenta como su aprobación y se registra "
                     "como decisión humana.",
-        "decide": "vos", "archivo": "src/scout/agent/graph.py · pedido_explicito()", "clase": "C11 (decisión humana)",
+        "decide": "vos", "archivo": "src/scout/agent/graph.py · pedido_explicito()",
     },
     "aprobar_intencion": {
         "fila": 3, "lado": "centro",
         "subtitulo": "⏸ ¿te adapto el CV?",
         "que_hace": "Pausa (interrupt) hasta que el usuario apruebe o rechace adaptar el CV para esa vacante. "
                     "La decisión queda atada a la versión y el hash de la propuesta.",
-        "decide": "vos", "archivo": "src/scout/agent/graph.py · aprobar_intencion()", "clase": "C11 (HITL 1)",
+        "decide": "vos", "archivo": "src/scout/agent/graph.py · aprobar_intencion()",
     },
     "rechazar_propuesta": {
         "fila": 3, "lado": "costado",
         "subtitulo": "registra el rechazo",
         "que_hace": "Marca la vacante como rechazada (no se vuelve a proponer) y le avisa al agente, que sigue.",
-        "decide": "código", "archivo": "src/scout/agent/graph.py · rechazar_propuesta()", "clase": "C11",
+        "decide": "código", "archivo": "src/scout/agent/graph.py · rechazar_propuesta()",
     },
     "policy_intencion": {
         "fila": 4, "lado": "centro",
         "subtitulo": "policy + vacante abierta",
         "que_hace": "Aprobar no es ejecutar: la policy vuelve a autorizar la acción concreta y se revisa que la "
                     "vacante siga publicada antes de gastar en el CV.",
-        "decide": "código", "archivo": "src/scout/agent/graph.py · policy_intencion()", "clase": "C9 (policy), C11",
+        "decide": "código", "archivo": "src/scout/agent/graph.py · policy_intencion()",
     },
     "generar_cv": {
         "fila": 5, "lado": "centro",
@@ -136,27 +133,26 @@ NODOS_INFO: dict[str, dict[str, str]] = {
         "que_hace": "Genera el CV adaptado (generador → validador en código → revisor con checklist) con el registro "
                     "de acciones: si se cae a mitad, no se repite ni se duplica.",
         "decide": "modelo", "archivo": "src/scout/agent/graph.py · generar_cv() → tools/adaptar_cv.py",
-        "clase": "C12 (Generator–Critic), C7 (grounding), C11 (idempotencia)",
     },
     "revisar_cv": {
         "fila": 6, "lado": "centro",
         "subtitulo": "⏸ revisá el CV",
         "que_hace": "Pausa (interrupt) para que el usuario acepte, edite o descarte el CV. Editar crea una versión "
                     "nueva que vuelve a revisión.",
-        "decide": "vos", "archivo": "src/scout/agent/graph.py · revisar_cv()", "clase": "C11 (HITL 2)",
+        "decide": "vos", "archivo": "src/scout/agent/graph.py · revisar_cv()",
     },
     "validar_edicion": {
         "fila": 6, "lado": "costado",
         "subtitulo": "avisos + diff",
         "que_hace": "Revisa la edición del usuario solo para avisar (por ejemplo, algo que no está en el perfil) y "
                     "calcula el diff. No la bloquea: es su CV.",
-        "decide": "código", "archivo": "src/scout/agent/graph.py · validar_edicion_nodo()", "clase": "C7, C11",
+        "decide": "código", "archivo": "src/scout/agent/graph.py · validar_edicion_nodo()",
     },
     "descartar_cv": {
         "fila": 7, "lado": "costado",
         "subtitulo": "descarta el borrador",
         "que_hace": "El usuario descartó el CV: el borrador queda marcado como descartado y el agente sigue.",
-        "decide": "código", "archivo": "src/scout/agent/graph.py · descartar_cv()", "clase": "C11",
+        "decide": "código", "archivo": "src/scout/agent/graph.py · descartar_cv()",
     },
     "guardar_cv": {
         "fila": 7, "lado": "centro",
@@ -164,19 +160,18 @@ NODOS_INFO: dict[str, dict[str, str]] = {
         "que_hace": "Guarda el CV aceptado como final, por el registry y la policy, con idempotencia: un doble click "
                     "no lo guarda dos veces.",
         "decide": "código", "archivo": "src/scout/agent/graph.py · guardar_cv() → tools/guardar_cv.py",
-        "clase": "C9, C11 (idempotencia)",
     },
     "persistir": {
         "fila": 8, "lado": "centro",
         "subtitulo": "cierra el pedido",
         "que_hace": "Arma la respuesta final, registra tokens, costo y motivo de cierre del pedido.",
-        "decide": "código", "archivo": "src/scout/agent/graph.py · persistir()", "clase": "C10 (persistencia), C3 (costo)",
+        "decide": "código", "archivo": "src/scout/agent/graph.py · persistir()",
     },
 }
 
 
 class ScoutState(TypedDict, total=False):
-    """Estado chico y versionable del run (C11 p5-6): ids y resúmenes, no "todo el chat"."""
+    """Estado chico y versionable del run: ids y resúmenes, no "todo el chat"."""
 
     run_id: str
     thread_id: str
@@ -225,7 +220,7 @@ class AgentDeps:
     decider: Decider
     traces: JsonlTraceStore
     skills: SkillLoader
-    # Precios para estimar el costo de cada pedido (tokenomics, C1/C3).
+    # Precios para estimar el costo de cada pedido (tokenomics).
     input_usd_per_million: float = 0.0
     output_usd_per_million: float = 0.0
     # Tope de costo por pedido; `None` = sin tope.
@@ -253,7 +248,7 @@ def _resumen_de_resultado(tool: str, ok: bool, metadata: dict) -> str:
     return "Listo"
 
 
-# Cierre de un pedido que corta por un límite (C9 p15): por qué cortó, en una línea.
+# Cierre de un pedido que corta por un límite: por qué cortó, en una línea.
 _MOTIVO_DEL_CORTE = {
     "max_steps": "Llegué al máximo de pasos de este pedido.",
     "budget": "Llegué al máximo de herramientas por pedido.",
@@ -268,9 +263,8 @@ def resumen_de_evaluadas(observaciones: list[dict], obtener_vacante, *, n: int =
     """Las mejores vacantes evaluadas en el pedido, para no cerrar con las manos vacías.
 
     Sale de las observaciones del State (sin llamar al modelo): la última evaluación de cada
-    vacante, sin las descartadas ni las que fallaron, ordenadas por recomendación y encaje.
-    Encontrado en la prueba real del 21/11: el pedido cortó por `sin_progreso` con 10 vacantes
-    evaluadas y respondió solo "me trabé".
+    vacante, sin las descartadas ni las que fallaron, ordenadas por recomendación y encaje. Así,
+    un pedido que corta por un límite igual muestra lo que encontró.
     """
     ultimas: dict[str, dict] = {}
     for obs in observaciones:
@@ -306,7 +300,7 @@ def build_graph(deps: AgentDeps, checkpointer):
                            payload={**payload, "thread_id": state.get("thread_id")})
 
     def contexto_de_ejecucion(state: ScoutState, *, allow_drafts: bool = False) -> ExecutionContext:
-        # Contexto confiable (C9): lo arma la app. `pidio_adaptar` sale de la skill elegida para el
+        # Contexto confiable: lo arma la app. `pidio_adaptar` sale de la skill elegida para el
         # pedido del usuario, no de lo que diga el modelo.
         return ExecutionContext(user_id=deps.user_id, run_id=state["run_id"], allow_drafts=allow_drafts,
                                 pidio_adaptar=(state.get("datos") or {}).get("skill") == SKILL_PEDIDO_EXPLICITO)
@@ -319,7 +313,7 @@ def build_graph(deps: AgentDeps, checkpointer):
                 trace(state, f"skill_{nombre}" if not nombre.startswith("skill") else nombre, **evento)
 
     def elegir_skill(state: ScoutState) -> dict:
-        """Elige la skill del pedido (C10 p11): explicable, con fallback explícito."""
+        """Elige la skill del pedido: explicable, con fallback explícito."""
         if state.get("pedido_explicito"):
             return {"selected": SKILL_PEDIDO_EXPLICITO, "reason": "pedido_explicito", "candidates": []}
         seleccion = deps.skills.choose(state["objetivo"])
@@ -344,7 +338,7 @@ def build_graph(deps: AgentDeps, checkpointer):
         return (delimitar("vacantes_evaluadas", "\n".join(lineas)) if lineas else ""), bool(lineas)
 
     def ejecutar_efecto(state: ScoutState, accion: ProposedAction, tool: str, args: dict, estado_cv: str) -> dict:
-        """Ejecuta un efecto aprobado con el registro de acciones de C11 (p7-8, p11-12, p16).
+        """Ejecuta un efecto aprobado pasando por el registro de acciones (idempotencia).
 
         1. Si la acción ya está **confirmada**, no se repite (doble click, rerun).
         2. Si quedó **intentada** (la app se cayó a mitad), primero se busca el resultado que
@@ -374,7 +368,7 @@ def build_graph(deps: AgentDeps, checkpointer):
         intento = deps.repo.marcar_intento(deps.user_id, clave)
         trace(state, "execution_started", tool=tool, idempotency_key=clave, attempt=intento)
         # Sin el contenido del CV: en el evento en vivo va solo la vacante y la versión.
-        emitir_evento("tool", tool=tool, fase="inicio", clase=_CLASE_DE_TOOL.get(tool),
+        emitir_evento("tool", tool=tool, fase="inicio",
                       argumentos={k: v for k, v in args.items() if k in ("vacante_id", "version_propuesta")})
         result = deps.registry.run(
             ToolCall(tool_name=tool, arguments={**args, "clave_accion": clave}),
@@ -382,7 +376,7 @@ def build_graph(deps: AgentDeps, checkpointer):
             policy=deps.policy,
         )
         trazar_eventos_skill(state)
-        emitir_evento("tool", tool=tool, fase="fin", ok=result.ok, clase=_CLASE_DE_TOOL.get(tool),
+        emitir_evento("tool", tool=tool, fase="fin", ok=result.ok,
                       resumen="listo" if result.ok else str(result.metadata.get("error_code") or "error"),
                       ms=result.metadata.get("latency_ms"), error_code=result.metadata.get("error_code"),
                       tokens_entrada=int(result.metadata.get("input_tokens", 0) or 0),
@@ -398,7 +392,7 @@ def build_graph(deps: AgentDeps, checkpointer):
     def revalidar_vacante(state: ScoutState, vacante_id: str) -> str | None:
         """Antes de gastar en generar el CV, confirma que la vacante sigue abierta.
 
-        La memoria no es ground truth (C10): lo que se guardó al buscar pudo cambiar. Un 404/410
+        La memoria no es ground truth: lo que se guardó al buscar pudo cambiar. Un 404/410
         es evidencia de cierre: se marca cerrada y no se genera. Una falla de red **no** es
         evidencia de cierre: se registra y se sigue.
 
@@ -447,7 +441,7 @@ def build_graph(deps: AgentDeps, checkpointer):
                    for r in resultados)
 
     def observacion(tool: str, ok: bool, content: str, metadata: dict | None = None) -> dict:
-        """Observación compacta para el state (C11 p5-6: State chico; el detalle va a la traza).
+        """Observación compacta para el state (State chico; el detalle va a la traza).
 
         El checkpointer copia el state en cada paso: se guardan solo los ids y campos que leen
         los deciders y el grafo. La metadata completa de la tool queda en el evento
@@ -462,7 +456,7 @@ def build_graph(deps: AgentDeps, checkpointer):
             ]
         return {"tool": tool, "ok": ok, "content": content, "metadata": compacta}
 
-    # -- 1. Preparación (C10) ---------------------------------------------
+    # -- 1. Preparación ---------------------------------------------
 
     def preparar(state: ScoutState) -> dict:
         perfil = deps.memory.cargar_perfil()
@@ -513,7 +507,7 @@ def build_graph(deps: AgentDeps, checkpointer):
             return "persistir"
         return "pedido_explicito" if state.get("pedido_explicito") else "decidir"
 
-    # -- 2. Ejecución: Agent Loop (C9) ------------------------------------
+    # -- 2. Ejecución: Agent Loop ------------------------------------
 
     def decidir(state: ScoutState) -> dict:
         if state["step"] >= deps.max_steps:
@@ -624,7 +618,7 @@ def build_graph(deps: AgentDeps, checkpointer):
             return {"observaciones": state["observaciones"] + [obs], "pending_action": None,
                     "firmas": firmas + [firma]}
         emitir("tool", mensaje_de_tool(decision["tool_name"], decision["arguments"]), tool=decision["tool_name"])
-        emitir_evento("tool", tool=decision["tool_name"], fase="inicio", clase=_CLASE_DE_TOOL.get(decision["tool_name"]),
+        emitir_evento("tool", tool=decision["tool_name"], fase="inicio",
                       argumentos=sanitize_for_trace(decision["arguments"]))
         result = deps.registry.run(
             ToolCall(tool_name=decision["tool_name"], arguments=decision["arguments"]),
@@ -635,7 +629,6 @@ def build_graph(deps: AgentDeps, checkpointer):
         resumen = _resumen_de_resultado(decision["tool_name"], result.ok, result.metadata)
         emitir("tool_resultado", resumen, tool=decision["tool_name"], ok=result.ok)
         emitir_evento("tool", tool=decision["tool_name"], fase="fin", ok=result.ok, resumen=resumen,
-                      clase=_CLASE_DE_TOOL.get(decision["tool_name"]),
                       ms=result.metadata.get("latency_ms"), error_code=result.metadata.get("error_code"),
                       tokens_entrada=int(result.metadata.get("input_tokens", 0) or 0),
                       tokens_salida=int(result.metadata.get("output_tokens", 0) or 0))
@@ -670,7 +663,7 @@ def build_graph(deps: AgentDeps, checkpointer):
     def ruta_ejecutar(state: ScoutState) -> str:
         return "aprobar_intencion" if state.get("pending_action") else "decidir"
 
-    # -- HITL 1: aprobar la intención (C11) --------------------------------
+    # -- HITL 1: aprobar la intención --------------------------------
 
     def pedido_explicito(state: ScoutState) -> dict:
         """El usuario pidió adaptar el CV: el pedido explícito cuenta como la decisión humana."""
@@ -778,7 +771,7 @@ def build_graph(deps: AgentDeps, checkpointer):
             return "revisar_cv"
         return "persistir" if state.get("pedido_explicito") else "decidir"
 
-    # -- HITL 2: revisar el CV generado (C11) -------------------------------
+    # -- HITL 2: revisar el CV generado -------------------------------
 
     def revisar_cv(state: ScoutState) -> dict:
         accion = ProposedAction(**state["cv_action"])
@@ -831,7 +824,7 @@ def build_graph(deps: AgentDeps, checkpointer):
         return {"observaciones": state["observaciones"] + [obs], "cv_action": None, "pending_action": None}
 
     def guardar_cv(state: ScoutState) -> dict:
-        """Efecto del HITL 2: la tool `guardar_cv` pasa por el registry y la policy (C9, C11)."""
+        """Efecto del HITL 2: la tool `guardar_cv` pasa por el registry y la policy."""
         accion = ProposedAction(**state["cv_action"])
         vacante_id = accion.args["vacante_id"]
         ya_estaba = deps.repo.accion_ejecutada(accion.idempotency_key) is not None
@@ -856,7 +849,7 @@ def build_graph(deps: AgentDeps, checkpointer):
     def ruta_post_cv(state: ScoutState) -> str:
         return "persistir" if state.get("pedido_explicito") else "decidir"
 
-    # -- 3. Persistencia (C10) ---------------------------------------------
+    # -- 3. Persistencia ---------------------------------------------
 
     def persistir(state: ScoutState) -> dict:
         decision = state.get("decision") or {}
@@ -882,9 +875,9 @@ def build_graph(deps: AgentDeps, checkpointer):
         return {"answer": answer, "stop_reason": stop_reason}
 
     def con_seguimiento(nombre: str, nodo):
-        """Envuelve un nodo para que cuente su ciclo de vida (como `node_started` de `agente_c13`).
+        """Envuelve un nodo para que cuente su ciclo de vida.
 
-        Corriendo → hecho, o esperando (si pausa con `interrupt`, C11) o error. Cada cambio va en vivo
+        Corriendo → hecho, o esperando (si pausa con `interrupt`) o error. Cada cambio va en vivo
         al panel y queda en la traza, así el grafo se puede redibujar después. Solo observa.
         """
         def envuelto(state: ScoutState):

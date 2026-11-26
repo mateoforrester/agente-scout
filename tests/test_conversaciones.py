@@ -1,4 +1,4 @@
-"""Conversaciones separadas (sesiones, C10 p20 / C3): el chat y los pedidos son de cada
+"""Conversaciones separadas (sesiones): el chat y los pedidos son de cada
 conversación; perfil, preferencias, evaluaciones y CV son del usuario y se comparten."""
 
 from scout import inspeccion
@@ -9,7 +9,7 @@ from scout.demo import perfil_demo, proveedor_demo
 from scout.schemas import Preferencias
 from scout.sources import FixtureSource
 from scout.sources.detalle import FixtureDetalleFetcher
-from scout.vacancy_repo import VacancyRepo
+from scout.memory.vacancy_repo import VacancyRepo
 
 
 def _agente(tmp_path, decider=None) -> ScoutAgent:

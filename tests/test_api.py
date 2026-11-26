@@ -1,6 +1,6 @@
-"""La API de Scout (C14): contrato HTTP, HITL por HTTP, eventos y "dos clientes, un agente".
+"""La API de Scout: contrato HTTP, HITL por HTTP, eventos y "dos clientes, un agente".
 
-Como las Comprobaciones 4-6 del notebook de la Clase 14: se prueba con `TestClient`, sin
+Se prueba con `TestClient`, sin
 levantar un servidor ni usar la red, en modo demo y con los datos en una carpeta temporal.
 """
 
@@ -57,7 +57,7 @@ def test_salud_y_arquitectura(cliente):
     assert arq["checkpointer"] == "SqliteSaver"
 
 
-# Errores que también son parte del contrato (C14 p13): 422, 404 y 409.
+# Errores que también son parte del contrato: 422, 404 y 409.
 def test_errores_del_contrato(cliente):
     client, _ = cliente
     conv = client.post("/conversaciones").json()["conv_id"]
@@ -75,7 +75,7 @@ def test_errores_del_contrato(cliente):
     assert client.post(f"/runs/{run['run_id']}/decisiones", json=rechazo).status_code == 409
 
 
-# El ciclo HITL completo por HTTP (C14 Parada C): aprobar la intención → CV en revisión →
+# El ciclo HITL completo por HTTP: aprobar la intención → CV en revisión →
 # editar (versión +1) → aprobar con la versión vieja = 409 → aprobar la vigente → CV guardado.
 def test_ciclo_hitl_por_http(cliente):
     client, servicio = cliente
@@ -107,7 +107,7 @@ def test_ciclo_hitl_por_http(cliente):
     assert final["estado"] == "terminado"
     assert servicio.repo.ultimo_cv("local", v1["args"]["vacante_id"], estado="final") is not None
 
-    # Eventos: el JSON y el replay SSE tienen la misma historia (C14 Parada D).
+    # Eventos: el JSON y el replay SSE tienen la misma historia.
     eventos = client.get(f"/runs/{run['run_id']}/eventos").json()
     replay = client.get(f"/runs/{run['run_id']}/eventos/stream").text
     assert eventos and replay.count("data: ") == len(eventos)
@@ -115,7 +115,7 @@ def test_ciclo_hitl_por_http(cliente):
     assert {"approval_requested", "human_decision", "proposal_edited", "cv_saved"} <= set(nombres)
 
 
-# Dos clientes, una sola fuente de verdad (C14 Parada E): lo que se hizo por la API aparece en
+# Dos clientes, una sola fuente de verdad: lo que se hizo por la API aparece en
 # el chat que muestra la app, y una propuesta creada en la app se decide por la API.
 def test_dos_clientes_un_agente(cliente):
     client, servicio = cliente
@@ -168,7 +168,7 @@ def test_sin_perfil_404(tmp_path):
     api.usar_servicio(None)
 
 
-# -- Endpoints que usa la pantalla (C14: la interfaz solo habla HTTP) ---------------------------
+# -- Endpoints que usa la pantalla (la interfaz solo habla HTTP) ---------------------------
 
 CV_FICTICIO = Path(__file__).resolve().parents[1] / "data" / "fixtures" / "cv_ficticio.docx"
 
@@ -299,7 +299,7 @@ def test_swagger_publica_las_respuestas(cliente):
     assert "RunOut" in json.dumps(decisiones["200"])  # la respuesta tiene esquema, no un dict suelto
 
 
-# R27: la marca "(desde …)" aparece solo si la decisión no la tomó la interfaz de Scout.
+# La marca "(desde …)" aparece solo si la decisión no la tomó la interfaz de Scout.
 def test_etiqueta_segun_quien_decide(cliente):
     client, servicio = cliente
     conv = client.post("/conversaciones").json()["conv_id"]
@@ -309,7 +309,7 @@ def test_etiqueta_segun_quien_decide(cliente):
     assert "✅ Sí, adaptalo" in textos and not any("(desde" in t for t in textos)
 
 
-# R23: cerrar el servicio espera al pedido en curso (no cierra la base debajo del agente).
+# Cerrar el servicio espera al pedido en curso (no cierra la base debajo del agente).
 def test_cierre_espera_al_pedido_en_curso(tmp_path):
     import threading
     import time
@@ -325,14 +325,14 @@ def test_cierre_espera_al_pedido_en_curso(tmp_path):
     assert cerrado.is_set()
 
 
-# R17: una carpeta de datos relativa es relativa al proyecto, no a donde se corre el comando.
+# Una carpeta de datos relativa es relativa al proyecto, no a donde se corre el comando.
 def test_datos_relativos_al_proyecto(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     settings = ScoutSettings(scout_data_dir=Path("data"))
     assert settings.scout_data_dir == Path(__file__).resolve().parents[1] / "data"
 
 
-# R9: en Docker, la interfaz no recibe la configuración (ni la API key) y no monta el volumen.
+# En Docker, la interfaz no recibe la configuración (ni la API key) y no monta el volumen.
 def test_compose_ui_sin_secretos_ni_volumen():
     import yaml
 

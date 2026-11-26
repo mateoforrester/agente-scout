@@ -1,10 +1,10 @@
 """Cliente HTTP de la API de Scout: el único punto de contacto entre la pantalla y el agente.
 
 Como `call_api(...)` de la app del notebook de la Clase 14: la interfaz **no importa el agente**,
-no lee las bases ni los checkpoints; hace requests a FastAPI (C14 p5, p24-25). Por eso este
+no lee las bases ni los checkpoints; hace requests a FastAPI. Por eso este
 archivo no importa nada de `scout`.
 
-- `SCOUT_API_URL` (por defecto `http://localhost:8000`), como `C14_API_URL` del curso.
+- `SCOUT_API_URL` (por defecto `http://localhost:8000`).
 - Los errores de la API llegan como `ApiError` con el código y un mensaje legible.
 - `en_vivo` lee el SSE de las rutas `/stream` y avisa cada paso mientras el agente trabaja.
 """

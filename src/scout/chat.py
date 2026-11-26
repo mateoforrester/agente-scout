@@ -14,13 +14,13 @@ a la UI cómo dibujarlos:
 | `pregunta_preferencia` | "¿Evito vacantes híbridas de ahora en más?" |
 | `perfil_borrador` | Lo que Scout entendió del CV, en un formulario para revisar y confirmar |
 
-El `content` de cada mensaje es texto legible: es lo que el agente ve como conversación previa
-(C10 p20), así entiende "sí, adaptame el CV para esa". Lo que el agente hizo se lee de la traza
-del run (el event log, C11 p7): no se duplica estado.
+El `content` de cada mensaje es texto legible: es lo que el agente ve como conversación previa,
+así entiende "sí, adaptame el CV para esa". Lo que el agente hizo se lee de la traza
+del run (el event log): no se duplica estado.
 
 Lo que pasa **por fuera del agente** (leer el CV, confirmar el perfil, pegar una vacante) también
 queda en la traza, como una "operación" con su propio id, sus tokens y su costo (`_operacion`).
-Solo números y resultados: nunca el texto del CV, de la vacante ni datos personales (C3, C9 p14).
+Solo números y resultados: nunca el texto del CV, de la vacante ni datos personales.
 """
 
 from __future__ import annotations
@@ -33,12 +33,12 @@ import uuid
 
 from .agent import ScoutAgent
 from .feedback import PreferenciaPropuesta, confirmar_preferencia, proponer_preferencia
-from .hitl import HumanDecision, ProposedAction, decision_for
+from .agent.hitl import HumanDecision, ProposedAction, decision_for
 from .llm.errors import LLMError, mensaje_para_el_usuario
 from .llm.providers import correr_async
 from .observability import costo_usd
-from .pii import NOMBRES
-from .onboarding import CVIlegibleError, diferencias_de_perfil, extraer_perfil, leer_cv
+from .cv.pii import NOMBRES
+from .cv.onboarding import CVIlegibleError, diferencias_de_perfil, extraer_perfil, leer_cv
 from .schemas import Feedback, Perfil, Preferencias, Vacante
 from .tools import ExecutionContext, ToolCall, ToolPolicy
 from .vacante_manual import extraer_vacante_con_uso
@@ -129,7 +129,7 @@ class Conversacion:
                 self._publicar(RespuestaAgente(run_id=run_id, estado="esperando_decision", pendiente=pendiente),
                                desde=10**9)
 
-    # -- perfil: CV adjunto → borrador → confirmación (Write Gate, C10) ----------
+    # -- perfil: CV adjunto → borrador → confirmación (Write Gate) ----------
 
     def cargar_cv(self, nombre: str, contenido: bytes) -> str:
         """CV adjunto en el chat: se lee, se ocultan los datos personales y se extrae un borrador.
@@ -159,7 +159,7 @@ class Conversacion:
         try:
             resultado = correr_async(extraer_perfil(provider, texto), provider)
         except LLMError as exc:
-            # Antes era un error 500 y el 📎 quedaba en el chat sin respuesta (revisión del 24/11).
+            # Si Gemini no responde, el chat lo explica (y la API devuelve 503, no 500).
             self._operacion("cv", "Carga del CV", "cv_procesado", "error", formato=formato, ms=_ms_desde(inicio),
                             error_type=type(exc).__name__)
             self._decir(f"No pude leer tu CV con el modelo. {mensaje_para_el_usuario(exc)}")
@@ -228,8 +228,8 @@ class Conversacion:
                            al_progresar: Callable[[dict], None] | None = None):
         """Decisión ya armada (la usa la API): se reanuda con **esa** versión y hash, sin rearmarla.
 
-        Así una aprobación vieja no se "actualiza" sola: la valida el grafo (C11) y, antes, el
-        servicio de la API (409, C14 p20).
+        Así una aprobación vieja no se "actualiza" sola: la valida el grafo y, antes, el
+        servicio de la API (409).
         """
         self._decir(etiqueta, role="user", run_id=run_id, tipo="decision")
         desde = len(self.agente.traces.read_all(run_id=run_id))
@@ -251,7 +251,7 @@ class Conversacion:
         try:
             vacante, tokens_in, tokens_out = correr_async(extraer_vacante_con_uso(provider, texto, url=url), provider)
         except LLMError as exc:
-            # Antes era un error 500 sin ningún mensaje en el chat (revisión del 24/11).
+            # Si Gemini no responde, el chat lo explica (y la API devuelve 503, no 500).
             self._operacion("vacante", "Vacante pegada", "vacante_pegada", "error", ms=_ms_desde(inicio),
                             error_type=type(exc).__name__)
             self._decir("Pegué una vacante", role="user", tipo="decision")

@@ -1,12 +1,12 @@
 """Progreso en vivo del agente: qué está haciendo **mientras** trabaja.
 
-Mismo mecanismo que `app/events.py` del agente de referencia del curso (`agente_c13`, C12-C13):
+Mismo mecanismo que `app/events.py` del agente de referencia del curso (`agente_c13`):
 los nodos emiten eventos con `get_stream_writer()` de LangGraph y quien corre el grafo con
 `stream_mode="custom"` los recibe al instante (la UI los muestra, la API los manda por SSE).
 
 - Con `graph.invoke` (tests, scripts) no hay nadie escuchando: emitir no hace nada.
-- Son eventos **para mostrar**, no el event log: lo que queda registrado es la traza JSONL
-  (C11 p7). Por eso llevan textos cortos y **nunca datos personales** (ni CV, ni contacto).
+- Son eventos **para mostrar**, no el event log: lo que queda registrado es la traza JSONL.
+Por eso llevan textos cortos y **nunca datos personales** (ni CV, ni contacto).
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ def emitir(etapa: str, mensaje: str, **detalle: Any) -> None:
 
 
 def emitir_evento(tipo: str, **datos: Any) -> None:
-    """Un hecho para el panel en vivo, como `emit(actor, kind, ...)` de `agente_c13/app/events.py`.
+    """Un hecho para el panel en vivo.
 
     Tipos: `nodo` (corriendo / hecho / esperando / error), `skill` (qué skill eligió el código),
     `modelo` (cada decisión del modelo, con tokens y ms) y `tool` (inicio y fin de cada tool).
@@ -39,7 +39,7 @@ def emitir_evento(tipo: str, **datos: Any) -> None:
     _publicar({"tipo": tipo, **datos})
 
 
-# Por qué el código eligió la skill (el `reason` de `SkillLoader.choose`, C10 p11), en palabras.
+# Por qué el código eligió la skill (el `reason` de `SkillLoader.choose`), en palabras.
 _MOTIVOS_SKILL = {
     "selected": "por las señales del pedido",
     "pedido_explicito": "por el botón Adaptar CV",

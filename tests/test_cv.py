@@ -2,14 +2,14 @@ import asyncio
 import json
 from pathlib import Path
 
-from scout.cv import CVGenerado, adaptar_cv, renderizar, validar_cv, validar_edicion
+from scout.cv.adaptacion import CVGenerado, adaptar_cv, renderizar, validar_cv, validar_edicion
 from scout.llm import FakeProvider
 from scout.schemas import Perfil
 from scout.skills_loader import SkillLoader
 from scout.sources import FixtureSource
 from scout.tools import ExecutionContext, ToolCall, ToolPolicy, ToolRegistry
 from scout.tools.adaptar_cv import crear_adaptar_cv
-from scout.vacancy_repo import VacancyRepo
+from scout.memory.vacancy_repo import VacancyRepo
 
 SKILLS = SkillLoader(Path(__file__).resolve().parents[1] / "skills")
 
@@ -178,12 +178,21 @@ def test_validador_detecta_invenciones_en_otro_rubro():
     assert "Menciona Tango, que no está en el perfil" in problemas
 
 
-# Si el CV copia en minúscula algo que pide la vacante y el perfil no tiene, también se marca.
+# Lo que el CV copia de la vacante y el perfil no tiene se marca si tiene forma de herramienta.
 def test_validador_detecta_lo_copiado_de_la_vacante():
     vacante = next(v for v in FixtureSource().buscar("", max_resultados=50).vacantes if "Kubernetes" in v.descripcion)
     vacante = vacante.model_copy(update={"idioma": "es"})
-    problemas = validar_edicion("Experiencia con kubernetes y python", PERFIL, vacante)
+    problemas = validar_edicion("Experiencia con Kubernetes y python", PERFIL, vacante)
     assert any(p.startswith("Menciona Kubernetes") for p in problemas)
+    # Con señal fuerte (sigla, mayúscula interna, símbolo) se marca aunque el CV la escriba en minúscula.
+    con_sigla = vacante.model_copy(update={"descripcion": vacante.descripcion + " Se valora SAP."})
+    assert any(p.startswith("Menciona SAP") for p in validar_edicion("manejo de sap", PERFIL, con_sigla))
+    # Si la vacante lo escribe con mayúscula solo al principio y el CV en minúscula, NO se marca:
+    # no se distingue "kubernetes" de "plataforma" ("nuestra Plataforma" en la vacante, "plataforma"
+    # en el CV daba una falsa alarma). Lo cubre el revisor.
+    assert validar_edicion("Experiencia con kubernetes y python", PERFIL, vacante) == []
+    plataforma = vacante.model_copy(update={"descripcion": "Sumate a nuestra Plataforma de pagos con Python. " * 3})
+    assert validar_edicion("Mantuve la plataforma de pagos con Python", PERFIL, plataforma) == []
     # Limitación documentada: en una vacante en inglés la mayúscula no es señal (los títulos
     # la usan); lo copiado sin forma distintiva lo detecta el revisor, no el código.
     en_ingles = vacante.model_copy(update={"idioma": "en"})
@@ -260,7 +269,7 @@ def test_validador_exige_todas_las_experiencias():
 
 # Vacante en un idioma que Scout no genera: el CV sale en español y se avisa (no en silencio).
 def test_idioma_no_soportado_avisa():
-    from scout.cv import idioma_del_cv
+    from scout.cv.adaptacion import idioma_del_cv
 
     vacante = next(v for v in FixtureSource().buscar("", max_resultados=50).vacantes if v.id == "fixture:001")
     assert idioma_del_cv(vacante) == ("es", None)
@@ -295,7 +304,7 @@ def test_validador_siglas_traducidas():
 
 # El código verifica al revisor: una queja de "no está en el perfil" sobre algo que sí está se descarta.
 def test_descarta_quejas_falsas_del_revisor():
-    from scout.cv import descartar_quejas_falsas
+    from scout.cv.adaptacion import descartar_quejas_falsas
 
     problemas = [
         "The CV includes 'Python', but the candidate's original profile does not list Python (criterion 1).",
@@ -315,7 +324,7 @@ def test_sugerencias_no_regeneran():
 
 # Derivaciones de siglas ("RESTful" de "REST") y sugerencias ya resueltas no hacen ruido.
 def test_siglas_derivadas_y_sugerencias_resueltas():
-    from scout.cv import descartar_sugerencias_resueltas
+    from scout.cv.adaptacion import descartar_sugerencias_resueltas
 
     assert validar_edicion("Designed RESTful services and APIs.", PERFIL) == []
     sugerencias = ["Include 'Python' in the skills section.", "Highlight 'AWS' experience."]

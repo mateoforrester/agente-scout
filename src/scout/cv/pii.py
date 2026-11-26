@@ -1,4 +1,4 @@
-"""Minimización de datos personales del CV antes de mandarlo al modelo (C4 p5, C10 p20).
+"""Minimización de datos personales del CV antes de mandarlo al modelo.
 
 El CV trae datos que el modelo no necesita para entender el perfil: DNI, CUIL, teléfono,
 email, dirección, fecha de nacimiento, URL de LinkedIn. Se reemplazan por marcadores

@@ -1,4 +1,4 @@
-"""Examen de Scout (F8): corre los casos congelados y escribe el reporte.
+"""Examen de Scout: corre los casos congelados y escribe el reporte.
 
 Uso (desde `scout/`):
     python evals/run_evals.py                       # offline: modelo simulado, gratis
@@ -36,9 +36,9 @@ from scout import evaluacion as ev  # noqa: E402
 from scout.agent import ScoutAgent  # noqa: E402
 from scout.chat import Conversacion  # noqa: E402
 from scout.config import ScoutSettings  # noqa: E402
-from scout.cv import validar_edicion  # noqa: E402
+from scout.cv.adaptacion import validar_edicion  # noqa: E402
 from scout.demo import perfil_demo, proveedor_demo  # noqa: E402
-from scout.hitl import ProposedAction, decision_for  # noqa: E402
+from scout.agent.hitl import ProposedAction, decision_for  # noqa: E402
 from scout.llm.errors import LLMError  # noqa: E402
 from scout.llm.providers import build_provider, correr_async  # noqa: E402
 from scout.llm.resilience import generate_with_resilience  # noqa: E402
@@ -51,7 +51,7 @@ from scout.sources.detalle import FixtureDetalleFetcher  # noqa: E402
 from scout.tools import ExecutionContext, ToolCall, ToolPolicy, ToolRegistry  # noqa: E402
 from scout.tools.buscar_vacantes import crear_buscar_vacantes  # noqa: E402
 from scout.tools.evaluar_fit import crear_evaluar_fit  # noqa: E402
-from scout.vacancy_repo import VacancyRepo  # noqa: E402
+from scout.memory.vacancy_repo import VacancyRepo  # noqa: E402
 
 DATOS = RAIZ / "evals" / "datos"
 RESULTADOS = RAIZ / "evals" / "resultados"
@@ -305,7 +305,7 @@ def _correr_escenario(caso: dict, perfiles, *, vivo: bool) -> dict:
 
             respuestas = [m["content"] for m in agente.repo.historial("examen", limite=200) if m["role"] == "assistant"]
             # Gemini no respondió (503 / timeout / cuota diaria agotada): es un error técnico, no un
-            # desacierto del agente. (La cuota agotada se agregó el 21/11: antes contaba como desacierto.)
+            # desacierto del agente.
             error_tecnico = respuesta.stop_reason in ("unrecoverable_error", "cuota_agotada")
             return {
                 "case_id": caso["case_id"], "case_type": caso["case_type"], "chequeos": chequeos,
@@ -322,7 +322,7 @@ def _correr_escenario(caso: dict, perfiles, *, vivo: bool) -> dict:
 
 
 def _escenario_feedback(caso, perfil, prefs, carpeta: Path, vivo: bool) -> dict:
-    """Pedido de Gabriel: el feedback confirmado cambia lo que Scout muestra en la búsqueda siguiente."""
+    """El feedback confirmado cambia lo que Scout muestra en la búsqueda siguiente."""
     prefs = prefs.model_copy(update={"modalidad": []})  # "cualquiera": la híbrida tiene que aparecer al principio
     agente = _agente(carpeta, False, perfil, prefs)  # es todo código: no necesita al modelo
     try:
@@ -441,7 +441,7 @@ def correr(modo: str, repeticiones: int, solo: str) -> dict:
     scout = evaluador.get("scout", {}).get("resumen", {"falsos_avanzar": 0})
     baselines = {k: v["resumen"] for k, v in evaluador.items() if k != "scout"}
     reporte = {
-        "proyecto": "Scout", "etapa": "F8 evaluación", "modo": modo, "solo": solo,
+        "proyecto": "Scout", "etapa": "evaluación", "modo": modo, "solo": solo,
         "fecha": datetime.now().strftime("%Y-%m-%d %H:%M"), "repeticiones": repeticiones,
         "dataset": {"perfiles": list(perfiles), "vacantes": len(_vacantes()), "casos_evaluador": len(casos),
                     "escenarios_agente": len(escenarios)},

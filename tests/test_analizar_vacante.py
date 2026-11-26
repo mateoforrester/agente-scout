@@ -7,7 +7,7 @@ from scout.sources import FixtureSource
 from scout.sources.detalle import FixtureDetalleFetcher, HttpDetalleFetcher
 from scout.tools import ExecutionContext, ToolCall, ToolPolicy, ToolRegistry
 from scout.tools.analizar_vacante import crear_analizar_vacante
-from scout.vacancy_repo import VacancyRepo
+from scout.memory.vacancy_repo import VacancyRepo
 
 
 def _respuesta(**campos) -> str:
@@ -73,7 +73,7 @@ def test_dato_que_no_aparece(tmp_path):
     resultado = _analizar(registry, "fixture:009", ["sueldo", "modalidad"])
     assert resultado.ok and resultado.metadata["status"] == "partial"
     assert resultado.metadata["no_encontrados"] == ["sueldo", "modalidad"]
-    # Le dice al agente qué significa, para que no la vuelva a analizar (prueba real del 21/11).
+    # Le dice al agente qué significa, para que no la vuelva a analizar.
     assert "La página tampoco publica: sueldo, modalidad" in resultado.content
     assert "no vuelvas a analizar fixture:009" in resultado.content
 
@@ -110,7 +110,7 @@ def test_fuente_sin_detalle(tmp_path):
     from scout.llm import FakeProvider
     from scout.sources import FixtureSource
     from scout.sources.detalle import FixtureDetalleFetcher
-    from scout.vacancy_repo import VacancyRepo
+    from scout.memory.vacancy_repo import VacancyRepo
 
     repo = VacancyRepo(tmp_path / "vacancies.sqlite")
     vacante = FixtureSource().buscar("", max_resultados=1).vacantes[0].model_copy(

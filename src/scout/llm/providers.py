@@ -28,7 +28,7 @@ from .errors import (
 
 @dataclass(frozen=True)
 class GenerationResult:
-    """Resultado de dominio de una generación: texto + métricas para tokenomics (C1, C3)."""
+    """Resultado de dominio de una generación: texto + métricas para tokenomics."""
 
     text: str
     model: str
@@ -169,8 +169,7 @@ def opciones_http(timeout_s: float):
     """Tiempo máximo por llamada HTTP a Gemini (el SDK lo recibe en milisegundos).
 
     Sin esto, una conexión que Gemini deja colgada bloquea para siempre: el límite de tiempo del
-    pedido se revisa entre pasos, no durante una llamada. Visto el 21/11 en el examen en vivo
-    (un hilo parado en `SSL_read` durante 11 minutos, C3 p17: toda llamada externa con timeout).
+    pedido se revisa entre pasos, no durante una llamada. Toda llamada externa lleva timeout.
     """
     from google.genai import types
 
@@ -236,7 +235,7 @@ class GeminiProvider:
         """Arma la configuración que pide el SDK.
 
         Con `response_schema`, Gemini devuelve JSON con la forma del modelo Pydantic
-        (structured output nativo, C2 p15). Igual se valida del lado de Scout: la forma
+        (structured output nativo). Igual se valida del lado de Scout: la forma
         válida no garantiza que el contenido sea correcto.
         """
         from google.genai import types
@@ -339,7 +338,7 @@ def build_provider(settings, model: str | None = None) -> LLMProvider:
 
     Args:
         settings: `ScoutSettings`.
-        model: Modelo a usar; por defecto `settings.default_model` (routing, C4).
+        model: Modelo a usar; por defecto `settings.default_model` (routing).
     """
     model = model or settings.default_model
     if settings.use_real_gemini:

@@ -1,6 +1,6 @@
-"""Reglas que la documentación declara y que ningún test ejecutaba (auditoría de cobertura, 16/11).
+"""Reglas que la documentación declara, cada una con su test.
 
-Guards de C9, idempotencia y recovery de C11, decisiones inválidas, descartar, fallas a mitad,
+Guards de las tools, idempotencia y recovery, decisiones inválidas, descartar, fallas a mitad,
 límites del loop, revalidación y vacante pegada. Si alguna se rompe, salta acá.
 """
 
@@ -13,7 +13,7 @@ from scout.agent import ScoutAgent, ScriptedDecider
 from scout.chat import Conversacion
 from scout.config import ScoutSettings
 from scout.demo import perfil_demo, proveedor_demo
-from scout.hitl import DecisionMismatchError, apply_human_decision, build_action, decision_for
+from scout.agent.hitl import DecisionMismatchError, apply_human_decision, build_action, decision_for
 from scout.llm import FakeProvider
 from scout.schemas import EvaluacionFit, ResultadoFit, huella_candidato, utc_now
 from scout.sources import FixtureSource
@@ -48,7 +48,7 @@ def agente(tmp_path):
     agente.close()
 
 
-# -- Guards (C9): cada rechazo de la tool que propone adaptar el CV ----------------------
+# -- Guards: cada rechazo de la tool que propone adaptar el CV ----------------------
 
 def test_proponer_acepta_una_vacante_valida(agente):
     _evaluada(agente)
@@ -107,7 +107,7 @@ def test_guardar_cv_rechaza(agente, contexto, vacante_id, esperado):
     assert motivo is not None and esperado in motivo
 
 
-# -- Decisión humana (C11): identidad, hash y edición --------------------------------------
+# -- Decisión humana: identidad, hash y edición --------------------------------------
 
 def test_decision_humana_valida_identidad_hash_y_edicion():
     accion = build_action(tool_name="guardar_cv", args={"contenido": "CV v1 " * 5}, rationale="revisión")
@@ -147,7 +147,7 @@ def test_descartar_el_cv(tmp_path):
     assert agente.repo.ultimo_cv("user-1", "fixture:001", estado="descartado") is not None
 
 
-# Recovery (C11 p11-12): si la app se cae después de guardar el CV y antes del checkpoint, al
+# Recovery: si la app se cae después de guardar el CV y antes del checkpoint, al
 # retomar desde ese punto el efecto ya confirmado NO se repite.
 def test_efecto_confirmado_no_se_repite_al_retomar(tmp_path):
     agente, _ = _agente(tmp_path)
@@ -200,7 +200,7 @@ def test_falla_al_guardar_el_cv(tmp_path):
     assert agente.repo.accion_ejecutada(r2.pendiente["accion"]["idempotency_key"]) is None  # no quedó confirmado
 
 
-# -- Límites del loop (C9 p15) ----------------------------------------------------------------
+# -- Límites del loop ----------------------------------------------------------------
 
 def test_limite_de_tools(tmp_path):
     agente, _ = _agente(tmp_path, scout_max_tool_calls=1)

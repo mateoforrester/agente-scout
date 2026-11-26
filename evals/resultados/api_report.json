@@ -1,7 +1,7 @@
 {
   "proyecto": "scout",
-  "etapa": "api_y_despliegue (C14)",
-  "generado_utc": "2026-11-24T20:01:52.756991+00:00",
+  "etapa": "api_y_despliegue",
+  "generado_utc": "2026-11-25T23:10:45.955749+00:00",
   "modo": "demo (LLM simulado, vacantes ficticias)",
   "arquitectura": {
     "transporte": "FastAPI",
@@ -85,8 +85,8 @@
     "en_vivo": "SSE con progreso durante la ejecución (/pedidos/stream, /decisiones/stream)"
   },
   "despliegue": {
-    "docker_compose": "manual_pending",
-    "streamlit_navegador": "manual_pending",
+    "docker_compose": "verificado",
+    "streamlit_navegador": "verificado",
     "limites": [
       "sin autenticación (solo 127.0.0.1)",
       "un solo worker (SQLite)",

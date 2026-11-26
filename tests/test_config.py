@@ -13,7 +13,7 @@ def test_defaults_seguros(monkeypatch):
     assert settings.scout_max_steps == 12
 
 
-# La API key nunca aparece en la configuración que se muestra o se registra (C3).
+# La API key nunca aparece en la configuración que se muestra o se registra.
 def test_la_key_se_enmascara(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "secreto-123")
 
@@ -23,7 +23,7 @@ def test_la_key_se_enmascara(monkeypatch):
     assert "secreto-123" not in str(settings.safe_dict())
 
 
-# Routing de modelo (C4): el CV usa su propio modelo solo si se configura.
+# Routing de modelo: el CV usa su propio modelo solo si se configura.
 def test_modelo_cv(monkeypatch):
     from scout.config import ScoutSettings
     from scout.llm.providers import build_provider

@@ -64,7 +64,7 @@ def test_trazas_sin_secretos(tmp_path):
     assert sanitize_for_trace([{"token": "x"}]) == [{"token": "***REDACTED***"}]
 
 
-# Costo estimado a partir de los tokens (tokenomics, C1).
+# Costo estimado a partir de los tokens (tokenomics).
 def test_costo_usd():
     assert costo_usd(1_000_000, 1_000_000, input_usd_per_million=0.25, output_usd_per_million=1.5) == 1.75
 

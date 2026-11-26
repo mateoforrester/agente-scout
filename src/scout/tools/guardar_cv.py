@@ -1,8 +1,8 @@
 """Tool `guardar_cv`: guarda como **final** el CV adaptado que el usuario aceptó.
 
 Es el efecto del HITL 2 (revisar el CV). Pasa por el `ToolRegistry` como cualquier tool
-(C9: "toda tool se ejecuta a través del registry") y después de la aprobación la policy
-vuelve a autorizar (C11: aprobar → policy → ejecutar, nunca aprobar → ejecutar directo):
+("toda tool se ejecuta a través del registry") y después de la aprobación la policy
+vuelve a autorizar (aprobar → policy → ejecutar, nunca aprobar → ejecutar directo):
 
 - `kind="local_write"`: escribe un resultado del usuario dentro de Scout. La policy exige
   `allow_drafts`, que solo se activa con aprobación humana: el modelo nunca la ve.
@@ -18,7 +18,7 @@ from __future__ import annotations
 from pydantic import BaseModel, Field
 
 from ..schemas import CVAdaptado
-from ..vacancy_repo import VacancyRepo
+from ..memory.vacancy_repo import VacancyRepo
 from .base import ExecutionContext, Tool, ToolResult
 
 DESCRIPCION = (

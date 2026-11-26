@@ -1,16 +1,16 @@
-"""API HTTP de Scout con FastAPI (C14): la frontera de entrada al agente.
+"""API HTTP de Scout con FastAPI: la frontera de entrada al agente.
 
 Como `class14_api.py` del curso: cada endpoint valida el JSON con Pydantic, llama **una**
 operación de `ScoutService` y traduce los errores de dominio a códigos HTTP. La lógica del
 agente no vive acá. La interfaz de Streamlit es un cliente más de esta API: no importa el agente
-(C14 p5, p24-25).
+.
 
 Uso (desde `scout/`):
     uvicorn scout.api:app --app-dir src --port 8000      # Swagger en http://localhost:8000/docs
 
-Límites (C14 p30): sin autenticación (solo 127.0.0.1, un usuario); un solo worker (SQLite +
+Límites: sin autenticación (solo 127.0.0.1, un usuario); un solo worker (SQLite +
 lock); `POST` espera a que el agente termine o pause (no hay cola). Las variantes `/stream`
-mandan el progreso **en vivo** por SSE; `/eventos/stream` es un replay de lo guardado (C14 p22).
+mandan el progreso **en vivo** por SSE; `/eventos/stream` es un replay de lo guardado.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from fastapi import FastAPI, File, HTTPException, Query, Response, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .hitl import DecisionMismatchError, HumanDecision
+from .agent.hitl import DecisionMismatchError, HumanDecision
 from .servicio import (VERSION, ArchivoGrandeError, EntradaInvalidaError, ModeloNoDisponibleError, NoListoError,
                        ScoutService, TransicionInvalidaError)
 
@@ -79,7 +79,7 @@ class AdaptarIn(BaseModel):
 
 class DecisionIn(BaseModel):
     """Decisión humana sobre la pausa vigente: se copian `action_id`, `version` y `args_hash`
-    de `GET /runs/{run_id}` (C14 p20: nunca un hash inventado)."""
+    de `GET /runs/{run_id}` (nunca un hash inventado)."""
 
     decision: Literal["approve", "edit", "reject"]
     actor: str = Field(default="usuario-api", min_length=2, max_length=40)
@@ -91,7 +91,7 @@ class DecisionIn(BaseModel):
 
     @model_validator(mode="after")
     def _editar_requiere_cambios(self) -> "DecisionIn":
-        # Validación entre campos, como `StartRun` del agente de referencia de C13.
+        # Validación entre campos: un `edit` sin cambios no llega al servicio.
         if self.decision == "edit" and not self.edited_args:
             raise ValueError("edit requiere edited_args (por ejemplo {\"contenido\": \"...\"})")
         return self
@@ -125,7 +125,7 @@ class VacanteManualIn(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Contratos de salida (C14 p10: Pydantic define también las respuestas esperadas)
+# Contratos de salida (Pydantic define también las respuestas esperadas)
 # ---------------------------------------------------------------------------
 
 class _Abierto(BaseModel):
@@ -229,7 +229,6 @@ class InspeccionOut(BaseModel):
     grafo: GrafoOut
     modelo: list[dict[str, Any]]
     resumen: dict[str, Any] | None
-    clases: dict[str, bool]
     decidido_por: list[dict[str, str]]
     pedidos: list[dict[str, Any]]
     fuera_del_agente: list[dict[str, Any]] = []  # carga del CV, perfil confirmado, vacante pegada
@@ -241,7 +240,7 @@ class InspeccionOut(BaseModel):
 
 def a_error_http(exc: Exception) -> HTTPException:
     """Inexistente = 404, conflicto con el estado = 409, no aplicable = 422, demasiado grande = 413,
-    el modelo no respondió = 503 (una dependencia no disponible, C14 p13)."""
+    el modelo no respondió = 503 (una dependencia no disponible)."""
     if isinstance(exc, KeyError):
         return HTTPException(status_code=404, detail="No existe el recurso")
     if isinstance(exc, ArchivoGrandeError):
@@ -281,8 +280,7 @@ def _en_vivo(operacion: Callable[..., dict]) -> StreamingResponse:
     error), `skill`, `modelo` (tokens y ms de cada decisión) y `tool` (inicio y fin).
 
     El agente corre en un thread; cada evento pasa por una cola al generador que responde. Si el
-    cliente se va, el agente termina igual y lo hecho queda guardado (el state está en el backend,
-    C14 p16). Termina con `pausado` o `terminado` (el mismo JSON que `GET /runs/{id}`) o con
+    cliente se va, el agente termina igual y lo hecho queda guardado (el state está en el backend). Termina con `pausado` o `terminado` (el mismo JSON que `GET /runs/{id}`) o con
     `run_error` (sin detalle interno; el detalle va al log del servidor).
     """
     cola: queue.Queue = queue.Queue()
@@ -415,7 +413,7 @@ def editar_perfil(conv_id: str) -> dict:
 
 @app.post("/conversaciones/{conv_id}/perfil/confirmacion", tags=["perfil"], responses={**_R404, **_R409, **_R422})
 def confirmar_perfil(conv_id: str, payload: ConfirmarPerfilIn) -> dict:
-    """La persona confirmó el formulario: recién ahora se escribe en la memoria (Write Gate, C10)."""
+    """La persona confirmó el formulario: recién ahora se escribe en la memoria (Write Gate)."""
     _llamar(lambda: obtener_servicio().confirmar_perfil(conv_id, payload.mensaje_id, payload.perfil,
                                                          payload.preferencias))
     return {"ok": True}
@@ -468,7 +466,7 @@ def leer_run(run_id: str) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Supervisión humana (HITL de C11 por HTTP)
+# Supervisión humana (aprobar, editar o rechazar por HTTP)
 # ---------------------------------------------------------------------------
 
 @app.post("/runs/{run_id}/decisiones", tags=["supervisión"], response_model=RunOut,

@@ -1,6 +1,6 @@
 """Contrato común de las fuentes y helpers de normalización.
 
-El contrato sigue el patrón de adaptador de C13 (p33): la respuesta de cada integración
+El contrato sigue el patrón de adaptador de la Clase 13: la respuesta de cada integración
 se normaliza a una forma estable `{ok, status, data, error_code, latency_ms}`, y el
 resto del agente no conoce los detalles de cada API.
 """
@@ -88,7 +88,7 @@ def consultar(
 ) -> ResultadoFuente:
     """Ejecuta una consulta HTTP y traduce cada falla a un `error_code` del contrato.
 
-    Concentra en un solo lugar la tabla de fallas de C13 (p33) para que todos los
+    Concentra en un solo lugar la tabla de fallas para que todos los
     adaptadores la apliquen igual.
 
     Args:

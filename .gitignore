@@ -10,7 +10,7 @@ data/*.jsonl
 data/cvs/
 artifacts/
 
-# Documentos de la cátedra (la consigna no se publica en el repo).
+# Documentos PDF de la cátedra: no se publican en el repo.
 docs/*.pdf
 
 # Corridas offline del examen (se regeneran; la evidencia es la corrida en vivo).

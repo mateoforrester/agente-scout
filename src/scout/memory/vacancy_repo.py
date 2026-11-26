@@ -1,8 +1,8 @@
 """Repo de vacantes, evaluaciones, feedback y CV generados (SQLite).
 
 Está separado del `MemoryStore`: las vacantes y evaluaciones son resultados de tools y
-datos de dominio, no memoria durable del candidato. C10 no admite resultados crudos como
-memoria, y C11 enseña a no mezclar memoria con checkpoints (PARCIAL_2.md, sección 7).
+datos de dominio, no memoria durable del candidato. Un resultado crudo no se guarda como
+memoria, y la memoria no se mezcla con los checkpoints.
 
 Responsabilidades:
 - Deduplicar la misma vacante publicada en varias fuentes, conservando la procedencia.
@@ -24,7 +24,7 @@ import sqlite3
 from typing import Literal
 import uuid
 
-from .schemas import CVAdaptado, Feedback, ResultadoFit, Vacante, utc_now
+from ..schemas import CVAdaptado, Feedback, ResultadoFit, Vacante, utc_now
 
 EstadoCV = Literal["borrador", "final", "descartado"]
 
@@ -92,10 +92,10 @@ CREATE TABLE IF NOT EXISTS acciones (
     resultado_json TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
--- Memoria conversacional (C10 p15): el chat, separado del State del run y de la memoria
+-- Memoria conversacional: el chat, separado del State del run y de la memoria
 -- persistente. Se compacta antes de pasarlo al agente.
 -- Conversaciones (sesiones): cada una tiene su chat y sus pedidos. Perfil, preferencias,
--- evaluaciones y CV son del usuario y se comparten entre conversaciones (C10 p20: namespace
+-- evaluaciones y CV son del usuario y se comparten entre conversaciones (namespace
 -- user_id + session_id).
 CREATE TABLE IF NOT EXISTS conversaciones (
     conv_id TEXT PRIMARY KEY,
@@ -175,10 +175,10 @@ class VacancyRepo:
     def _connection(self):
         """Abre una conexión, confirma o revierte la transacción y siempre cierra.
 
-        Mismo patrón que `MemoryStore` (C10): el context manager de sqlite3 solo maneja
+        Mismo patrón que `MemoryStore`: el context manager de sqlite3 solo maneja
         la transacción, el `finally` libera el archivo.
         """
-        # timeout = espera si otro proceso (la API o la app) está escribiendo (C14: dos procesos).
+        # timeout = espera si otro proceso (la API o la app) está escribiendo (dos procesos).
         conn = sqlite3.connect(self.path, timeout=10)
         conn.row_factory = sqlite3.Row
         try:
@@ -405,7 +405,7 @@ class VacancyRepo:
     ) -> None:
         """Registra un pedido y el thread de LangGraph que lo ejecuta.
 
-        Run y thread no son sinónimos (C11): el `run_id` identifica la ejecución lógica del
+        Run y thread no son sinónimos: el `run_id` identifica la ejecución lógica del
         pedido (trazas, evaluación); el `thread_id` es la identidad que usa el checkpointer
         para recuperar y continuar. En Scout son 1:1 (un thread por pedido, para que haya
         varias aprobaciones pendientes independientes), pero con ids y funciones distintas.
@@ -595,13 +595,13 @@ class VacancyRepo:
                 conn.execute(f"UPDATE {tabla} SET conv_id=? WHERE user_id=? AND conv_id IS NULL", (conv_id, user_id))
         return conv_id
 
-    # -- registro de acciones ejecutadas (idempotencia, C11) -------------
+    # -- registro de acciones ejecutadas (idempotencia) -------------
 
     def accion_ejecutada(self, idempotency_key: str) -> dict | None:
         """Devuelve el resultado de una acción **confirmada** con esa clave, o `None`.
 
         Está separado del checkpointer a propósito: el checkpoint permite continuar, el
-        registro evita repetir el efecto (C11 p11-12). Un doble click o un rerun de la
+        registro evita repetir el efecto. Un doble click o un rerun de la
         interfaz encuentran la acción ya registrada y no la vuelven a ejecutar.
         """
         with self._connection() as conn:

@@ -6,10 +6,10 @@ te propone adaptar el CV a la que mejor encaja. Vos aprobás antes de que genere
 editás o descartás el CV. **Scout nunca se postula por vos.**
 
 Trabajo Final Integrador · Certificación Profesional en AI Agent Developer · ITBA.
-Diseño técnico completo: [`docs/PARCIAL_2.md`](docs/PARCIAL_2.md) · arquitectura generada desde el
-código: [`docs/arquitectura.md`](docs/arquitectura.md).
+Entregas parciales: [`docs/PARCIAL_1.md`](docs/PARCIAL_1.md) y [`docs/PARCIAL_2.md`](docs/PARCIAL_2.md) ·
+arquitectura generada desde el código: [`docs/arquitectura.md`](docs/arquitectura.md).
 
-> README mínimo para correr la demo. La versión final con las 13 secciones de la consigna se
+> README mínimo para correr la demo. La versión final, con todas las secciones, se
 > completa para la entrega.
 
 ## Cómo está armado
@@ -19,7 +19,7 @@ Navegador → Streamlit (app/) ──HTTP──► FastAPI (src/scout/api.py) �
 Swagger / otro programa ─────HTTP──┘                                            └→ SQLite + trazas
 ```
 
-La pantalla no importa el agente: le pide todo a la API (Clase 14). La API también se puede usar
+La pantalla no importa el agente: le pide todo a la API. La API también se puede usar
 sola, desde Swagger.
 
 A la derecha del chat, el panel **"Actividad del agente"** muestra en vivo qué hace Scout:
@@ -29,8 +29,6 @@ A la derecha del chat, el panel **"Actividad del agente"** muestra en vivo qué 
 - cada consulta al modelo, con tokens y milisegundos;
 - cada tool, con su resultado;
 - lo que costó.
-
-![Panel de actividad del agente](docs/img/panel.png)
 
 ## Correrlo
 
@@ -49,7 +47,7 @@ python scripts/levantar.py
 http://localhost:8501 y Swagger en http://localhost:8000/docs). Si esos puertos están ocupados,
 usa los siguientes libres. Ctrl+C apaga las dos.
 
-También a mano, en dos terminales (como en la Clase 14):
+También a mano, en dos terminales:
 
 ```bash
 uvicorn scout.api:app --app-dir src --port 8000

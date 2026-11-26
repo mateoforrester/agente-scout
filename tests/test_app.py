@@ -1,4 +1,4 @@
-"""La interfaz de punta a punta: Streamlit → HTTP → FastAPI → agente (C14).
+"""La interfaz de punta a punta: Streamlit → HTTP → FastAPI → agente.
 
 Cada test levanta la API de verdad (Uvicorn en un thread, puerto libre, modo demo, datos en una
 carpeta temporal) y corre la app con el runner de tests de Streamlit apuntando a esa URL. Así se
@@ -158,7 +158,7 @@ def test_feedback_y_vacante_pegada(app):
     assert not app.exception and "La evalué contra tu perfil" in _textos(app)
 
 
-# Lo que pasa en Swagger se ve en la pantalla (C14 Parada E): dos clientes, una fuente de verdad.
+# Lo que pasa en Swagger se ve en la pantalla: dos clientes, una fuente de verdad.
 def test_lo_hecho_en_swagger_aparece_en_la_pantalla(app, url_api):
     import httpx
 
@@ -196,14 +196,14 @@ def test_otra_api_en_el_mismo_puerto(monkeypatch):
         _apagar(servidor, hilo)
 
 
-# Criterio de C14 p24: la interfaz no importa el agente; solo habla HTTP.
+# La interfaz no importa el agente: solo habla HTTP.
 def test_la_interfaz_no_importa_el_agente():
     for archivo in (RAIZ / "app").glob("*.py"):
         codigo = archivo.read_text(encoding="utf-8")
         assert not re.search(r"^\s*(from|import)\s+scout\b", codigo, re.MULTILINE), archivo.name
 
 
-# -- Panel "Actividad del agente" (referencias: laboratorio de C13 y demo GIntegraIA) ------------
+# -- Panel "Actividad del agente" -----------------------------------------------------------------
 
 def _dot(prueba) -> str:
     graficos = prueba.get("graphviz_chart")
@@ -216,7 +216,7 @@ def _color_de(dot: str, nodo: str) -> str:
     return re.search(r'fillcolor="([^"]+)"', linea).group(1)
 
 
-def test_panel_en_vivo_con_grafo_chips_y_costos(app):
+def test_panel_en_vivo_con_grafo_contadores_y_costos(app):
     from estilo import COLORES  # paleta de la interfaz (app/ está en el path del runner de la app)
 
     # Sin pedidos: el grafo está, todo en gris, con su leyenda y un estado vacío cuidado.
@@ -238,12 +238,12 @@ def test_panel_en_vivo_con_grafo_chips_y_costos(app):
 
     textos = _textos(app)
     assert "Esperando tu decisión" in textos and "decisiones del agente" in textos
-    assert "Decidido por" in textos and "C11 HITL" in textos
+    assert "Decidido por" in textos and "1 pausa" in textos and "C11 HITL" not in textos
     assert "tokens · USD" in textos  # costo del pedido debajo de su respuesta y en la barra lateral
 
-    # Elegir un nodo muestra su ficha (qué hace, quién decide, dónde está, de qué clase sale).
+    # Elegir un nodo muestra su ficha (qué hace, quién decide, dónde está).
     app.selectbox(key="nodo_sel").set_value("aprobar_intencion").run()
-    assert "Quién decide" in _textos(app) and "C11" in _textos(app)
+    assert "Quién decide" in _textos(app) and "aprobar_intencion()" in _textos(app)
     assert 'color="#7c3aed"' in _dot(app)  # el nodo elegido se marca en el grafo
 
     # Ocultar el panel no rompe nada: el chat sigue igual.
@@ -260,7 +260,7 @@ def test_la_interfaz_no_hardcodea_el_grafo():
         assert f'"{nodo}"' not in codigo and f"'{nodo}'" not in codigo, nodo
 
 
-# Barra lateral (revisión del 24/11): perfil, borrar la única conversación y "Borrar todo" que no
+# Barra lateral: perfil, borrar la única conversación y "Borrar todo" que no
 # queda armado después de usarse.
 def test_barra_lateral(app):
     _boton(app, "Usar el perfil de ejemplo (demo)").click().run()

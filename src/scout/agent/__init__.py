@@ -1,4 +1,4 @@
-"""El agente: decisiones del modelo y grafo de LangGraph (C9 + C11)."""
+"""El agente: decisiones del modelo y grafo de LangGraph."""
 
 from .decision import AgentDecision
 from .deciders import GeminiDecider, OfflineDecider, ScriptedDecider

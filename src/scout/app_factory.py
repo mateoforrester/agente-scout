@@ -1,6 +1,6 @@
 """Armado del agente según la configuración, compartido por la interfaz y la API.
 
-La app de Streamlit y la API (C14) tienen que usar **el mismo agente con las mismas reglas**:
+La app de Streamlit y la API tienen que usar **el mismo agente con las mismas reglas**:
 si cada una eligiera su modo por su cuenta, podrían ver cosas distintas. Esta fábrica decide
 una sola vez:
 
@@ -22,7 +22,7 @@ RAIZ = Path(__file__).resolve().parents[2]
 
 
 def cargar_settings() -> ScoutSettings:
-    """Lee el `.env` de `scout/` o, si no hay, el de la carpeta de arriba (el del curso)."""
+    """Lee el `.env` de `scout/` o, si no hay, el de la carpeta de arriba."""
     for env in (RAIZ / ".env", RAIZ.parent / ".env"):
         if env.exists():
             return ScoutSettings.from_env(env)

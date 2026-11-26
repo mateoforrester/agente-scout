@@ -2,19 +2,19 @@
 
 Basado en `SkillLoader` de la Clase 10, con *progressive disclosure*: primero solo el
 frontmatter, después el cuerpo de la skill elegida y recién cuando hace falta cada
-recurso (C10 p10-11). Cada lectura queda registrada para poder explicar qué skill y qué
-versión se usó (C10 p11).
+recurso. Cada lectura queda registrada para poder explicar qué skill y qué
+versión se usó.
 
-Cómo se usa en Scout (C10 p5-8, p22):
+Cómo se usa en Scout:
 - La skill **orienta al agente**: en la preparación se elige una por el pedido del usuario
   (`choose`, el selector léxico explicable de la clase) y su cuerpo entra al contexto del
   agente. El agente usa las tools; la skill no ejecuta nada.
 - Las tools leen recursos de la skill como datos (`load_resource`): `evaluar_fit` la rúbrica
   de `busqueda-laboral`, `adaptar_cv` las reglas y el checklist de `adaptacion-cv`.
-- La skill no da permisos: la autorización sigue en `ToolRegistry`/`ToolPolicy` (C10 p8).
+- La skill no da permisos: la autorización sigue en `ToolRegistry`/`ToolPolicy`.
 
 Adaptado a Scout:
-- La metadata usa claves sin el prefijo `course-` del curso (`version`, `activation`,
+- La metadata usa claves sin prefijo `course-` (`version`, `activation`,
   `negative-signals`, `tool-hints`, `resources`, `tags`).
 - La comparación ignora tildes además de mayúsculas ("búscame" = "buscame").
 - Los eventos no se acumulan: el grafo los vacía con `drain_events()` y los escribe en la
@@ -49,7 +49,7 @@ def _split_metadata(value: Any) -> list[str]:
 
 @dataclass(frozen=True)
 class SkillSelection:
-    """Resultado explicable de elegir una skill (C10 p11)."""
+    """Resultado explicable de elegir una skill."""
 
     selected: str | None
     reason: str

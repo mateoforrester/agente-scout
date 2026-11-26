@@ -132,26 +132,6 @@ presenciales"). `evaluar_fit` usa el perfil para calcular el match técnico, y l
 restricciones/filtros. Como ambos objetos son chicos, entran enteros en cada evaluación — no hace
 falta retrieval semántico (RAG) para que el agente los tenga en cuenta.
 
-**Base técnica — reuso del paquete del curso.** Scout extiende el paquete Python acumulativo que ya
-se construyó clase a clase en `NOTEBOOKS/ai_agent_project/src/ai_agent_course/`, en vez de partir de
-cero:
-
-| Pieza de Scout | Módulo del curso que reusa |
-|---|---|
-| Cliente LLM (Gemini) | `gemini_client.py`, `providers.py`, `settings.py` |
-| Manejo de sesión/historial | `conversation.py`, `app.py` |
-| Extracción de texto del CV (PDF/DOCX) | A sumar, no existe aún en el paquete del curso |
-| Trazabilidad de decisiones | `runtime.py` (`JsonlTraceStore`) |
-| Contrato de tools + loop de decisión agéntica | Patrón `Tool` / `ToolPolicy` / `ToolRegistry` / Agent Loop de clase 9 (`tools.py`, a materializar), incluido `decide_next`/`repair_decider` para el ciclo de reevaluación |
-| Convención de tests | Mismo esquema `tests/test_class0N.py` + `pytest.ini` |
-
-Si más adelante se suma RAG sobre historial de vacantes (evolución post-v1), ahí sí se reusarían
-`embeddings.py`, `chunking.py`, `retrieval.py` y `embedding_cache.py` del paquete del curso — quedan
-identificados pero no forman parte del alcance inicial.
-
-Las piezas que el curso todavía no enseñó (skills formales, memoria persistente, HITL, interfaz,
-Docker) se diseñan específicamente para Scout en las próximas clases/entregas.
-
 ## 6. Tools previstas
 
 | # | Tool | Qué hace | Entrada / Salida |
@@ -185,12 +165,3 @@ conclusión.
 Es reutilizable porque no depende de una vacante particular ni del perfil de un candidato puntual: el
 mismo procedimiento se aplica a cualquier combinación de vacante + perfil + preferencias que entre al
 sistema.
-
----
-
-*Documento preparado para la entrega parcial sugerida después de Clase 10. Revisado con feedback del
-profesor (Gabriel): se descartó RAG y LinkedIn automático para esta versión, se redefinió el flujo
-como un agent loop real (sin árbol de decisión por umbrales fijos), se separó perfil de preferencias,
-y se agregó trazabilidad y salida estructurada de `evaluar_fit`. Pendiente para la Parcial 2: definir
-casos de evaluación concretos que demuestren que el agente cambia de comportamiento al recibir
-feedback del usuario.*

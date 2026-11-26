@@ -1,6 +1,6 @@
 import pytest
 
-from scout.hitl import DecisionMismatchError, apply_human_decision, build_action, decision_for
+from scout.agent.hitl import DecisionMismatchError, apply_human_decision, build_action, decision_for
 
 
 def _propuesta():
@@ -33,7 +33,7 @@ def test_editar_crea_version_nueva():
     assert outcome.action.idempotency_key != propuesta.idempotency_key
 
 
-# Una aprobación sobre una versión vieja se rechaza (DoD de C11).
+# Una aprobación sobre una versión vieja se rechaza.
 def test_aprobacion_sobre_version_vieja():
     v1 = _propuesta()
     v2 = apply_human_decision(

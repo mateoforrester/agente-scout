@@ -32,7 +32,7 @@ def test_sin_onboarding_no_hay_perfil(tmp_path):
     assert memory.cargar_preferencias() is None
 
 
-# La memoria sobrevive a una nueva ejecución (DoD de C10): otra instancia la recupera.
+# La memoria sobrevive a una nueva ejecución: otra instancia la recupera.
 def test_perfil_y_preferencias_sobreviven_a_otra_ejecucion(tmp_path):
     path = tmp_path / "memory.sqlite"
     memory = CandidateMemory(path, "user-1")
@@ -44,7 +44,7 @@ def test_perfil_y_preferencias_sobreviven_a_otra_ejecucion(tmp_path):
     assert nueva.cargar_preferencias() == _prefs()
 
 
-# La memoria de otro user_id no aparece (DoD de C10): el aislamiento lo aplica el store.
+# La memoria de otro user_id no aparece: el aislamiento lo aplica el store.
 def test_memoria_aislada_por_usuario(tmp_path):
     path = tmp_path / "memory.sqlite"
     CandidateMemory(path, "user-1").guardar_preferencias(_prefs())

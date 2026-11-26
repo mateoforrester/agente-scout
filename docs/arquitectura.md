@@ -3,7 +3,7 @@
 > Generado por `scripts/exportar_grafo.py` a partir del código (grafo compilado y contrato
 > OpenAPI). No editar a mano: si cambia algo, se vuelve a correr el script.
 
-## Capas (C14 p5)
+## Capas
 
 ```mermaid
 graph LR;
@@ -22,8 +22,8 @@ La interfaz no importa el agente: le habla a la API por HTTP. En Docker, `ui` ll
 
 ## Grafo del agente
 
-Etapas de C10 (preparación → ejecución → persistencia) envolviendo el Agent Loop de C9
-(`decidir` ⇄ `ejecutar_tool`) y los dos puntos de aprobación humana de C11:
+Tres etapas (preparación → ejecución → persistencia) envolviendo el loop del agente
+(`decidir` ⇄ `ejecutar_tool`) y los dos puntos de aprobación humana:
 `aprobar_intencion` (¿adapto el CV para esta vacante?) y `revisar_cv` (aceptar, editar o
 descartar el CV generado). Las flechas punteadas son rutas condicionales.
 
@@ -98,7 +98,7 @@ graph TD;
 | POST | `/conversaciones/{conv_id}/cv` | CV adjunto (PDF o DOCX): se ocultan los datos personales y aparece el formulario en el chat. | 201, 404, 413, 422, 503 |
 | POST | `/conversaciones/{conv_id}/perfil/demo` | Solo en modo demo: el perfil ficticio como formulario para confirmar. | 201, 404, 409, 422 |
 | POST | `/conversaciones/{conv_id}/perfil/edicion` | Muestra el perfil confirmado como formulario en el chat. | 201, 404, 422 |
-| POST | `/conversaciones/{conv_id}/perfil/confirmacion` | La persona confirmó el formulario: recién ahora se escribe en la memoria (Write Gate, C10). | 200, 404, 409, 422 |
+| POST | `/conversaciones/{conv_id}/perfil/confirmacion` | La persona confirmó el formulario: recién ahora se escribe en la memoria (Write Gate). | 200, 404, 409, 422 |
 | GET | `/perfil` | Perfil y preferencias confirmados (memoria persistente). El contacto no se devuelve. | 200, 404 |
 | POST | `/conversaciones/{conv_id}/pedidos` | Un mensaje al agente. Responde cuando termina o cuando pausa esperando tu decisión. | 201, 404, 422 |
 | GET | `/conversaciones/{conv_id}/pedidos` | Lo que costó la conversación: los pedidos al agente y lo que usó el modelo fuera de él (carga del CV, | 200, 404, 422 |

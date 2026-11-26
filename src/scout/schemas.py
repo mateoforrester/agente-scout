@@ -1,8 +1,8 @@
-"""Contratos de datos de Scout (PARCIAL_2.md, sección 5).
+"""Contratos de datos de Scout.
 
-Siguen la práctica de C2: el modelo propone datos con una forma validada por Pydantic,
+Siguen la práctica de la Clase 2: el modelo propone datos con una forma validada por Pydantic,
 y la aplicación conserva la decisión. Se separa lo que devuelve el LLM
-(`EvaluacionFit`) de lo que decide la aplicación (`ResultadoFit`), como en C7.
+(`EvaluacionFit`) de lo que decide la aplicación (`ResultadoFit`).
 """
 
 from __future__ import annotations
@@ -216,7 +216,7 @@ def huella_candidato(perfil: "Perfil | None", prefs: "Preferencias | None") -> s
 
     Si el usuario cambia cualquiera de los dos (sube un CV nuevo, agrega una habilidad, cambia
     la modalidad), las evaluaciones anteriores quedan viejas: no se presentan como actuales ni
-    habilitan propuestas (C10 p19: la memoria no es ground truth).
+    habilitan propuestas (la memoria no es ground truth).
     """
     perfil_txt = json.dumps(perfil.para_prompt(), sort_keys=True, ensure_ascii=False) if perfil else "sin_perfil"
     return _hash(perfil_txt, prefs.model_dump_json() if prefs else "sin_preferencias")
@@ -325,11 +325,11 @@ class Vacante(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Evaluación de fit: salida del modelo vs decisión de la aplicación (C7).
+# Evaluación de fit: salida del modelo vs decisión de la aplicación.
 # ---------------------------------------------------------------------------
 
 class Hallazgo(BaseModel):
-    """Fortaleza o gap con evidencia corta del texto (C2: evidencia observable)."""
+    """Fortaleza o gap con evidencia corta del texto (evidencia observable)."""
 
     texto: str = Field(min_length=3, max_length=300)
     evidencia: str | None = Field(default=None, max_length=300)
@@ -369,7 +369,7 @@ class ResultadoFit(BaseModel):
 
     @model_validator(mode="after")
     def _coherencia(self) -> "ResultadoFit":
-        """Error ≠ falta de información (C13): cada status exige su evidencia."""
+        """Error ≠ falta de información: cada status exige su evidencia."""
         if self.status in {"EVALUADA", "FALTA_INFO"} and self.evaluacion is None:
             raise ValueError(f"status {self.status} requiere evaluacion")
         if self.status == "ERROR":
@@ -397,7 +397,7 @@ class CVAdaptado(BaseModel):
     items_usados: list[str] = Field(default_factory=list)
     version: int = Field(default=1, ge=1)
     # Clave de la acción aprobada que lo generó: permite recuperarlo si la app se cae entre
-    # generar y confirmar, en vez de generarlo de nuevo (C11 p11-12).
+    # generar y confirmar, en vez de generarlo de nuevo.
     clave_accion: str | None = None
 
 
@@ -414,7 +414,7 @@ class ObservacionRevision(BaseModel):
 
 
 class RevisionCV(BaseModel):
-    """Salida del revisor con checklist (Generator–Critic, C12 p15).
+    """Salida del revisor con checklist (Generator–Critic).
 
     El revisor etiqueta cada observación con su criterio y **el código** decide cuáles
     bloquean: así el modelo no tiene que clasificar, y una sugerencia de relevancia no

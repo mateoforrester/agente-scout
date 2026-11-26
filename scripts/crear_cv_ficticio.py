@@ -1,7 +1,7 @@
 """Genera el CV ficticio de ejemplo (`data/fixtures/cv_ficticio.docx`).
 
 Sirve para la demo offline, el onboarding y los tests de datos personales. Es una persona
-**inventada**: nombre, DNI, teléfono, email y empresas son ficticios (C5 p31: nunca datos
+**inventada**: nombre, DNI, teléfono, email y empresas son ficticios (nunca datos
 reales de terceros). El DNI usa el rango 99.xxx.xxx y el teléfono el prefijo 5555, que no
 corresponden a personas reales; el email usa el dominio reservado `example.com`.
 
@@ -11,7 +11,6 @@ para cualquier rubro.
 Uso:
     python scripts/crear_cv_ficticio.py
 
-La versión PDF se agrega cuando se elija la librería de PDF de la interfaz (F7).
 """
 
 from __future__ import annotations

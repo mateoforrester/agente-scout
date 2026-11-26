@@ -5,13 +5,12 @@ Uso (desde `scout/`), con la API levantada:
     streamlit run app/streamlit_app.py            # o, las dos juntas: python scripts/levantar.py
 
 La pantalla **no importa el agente**, no lee las bases ni los checkpoints: todo pasa por
-FastAPI (`cliente_api.py`). *"Streamlit llama la API, pero no ejecuta directamente el agente"*
-(C14 p5); *"la API sigue siendo la frontera de entrada al agente"* (C14 p25). Las decisiones
+FastAPI (`cliente_api.py`), que es la única puerta de entrada al agente. Las decisiones
 (aprobar, editar, rechazar) viajan con el `action_id`, la versión y el hash que devolvió la API:
 una decisión vieja o un doble click los rechaza el backend (409), no la pantalla.
 
 `st.session_state` solo recuerda qué conversación estás mirando y si estás editando: el estado
-del agente vive en el backend (C14 p25).
+del agente vive en el backend.
 """
 
 from __future__ import annotations
@@ -137,7 +136,7 @@ def _hacer_en_vivo(ruta: str, cuerpo: dict, descripcion: str) -> None:
 
 
 def _decision(pausa: dict, decision: str, **extra) -> dict:
-    """La decisión cita exactamente la pausa que devolvió la API (nunca un hash propio, C14 p20)."""
+    """La decisión cita exactamente la pausa que devolvió la API (nunca un hash propio)."""
     return {"decision": decision, "actor": ACTOR, "action_id": pausa["action_id"],
             "proposal_version": pausa["version"], "args_hash": pausa["args_hash"], **extra}
 
@@ -176,7 +175,7 @@ with st.sidebar:
 
 
 # ---------------------------------------------------------------------------
-# Perfil en el chat: CV adjunto → borrador → formulario → confirmar (Write Gate, C10)
+# Perfil en el chat: CV adjunto → borrador → formulario → confirmar (Write Gate)
 # ---------------------------------------------------------------------------
 
 def formulario_perfil(mensaje: dict, base: dict, prefs_actuales: dict | None) -> None:
@@ -311,7 +310,9 @@ def tarjeta_vacante(vacante: dict, resultado: dict, clave: str, ya_vista: bool =
                 st.caption(f"Aviso: {aviso}")
             if resultado.get("error"):
                 st.error(resultado["error"])
-            motivo = st.text_input("Motivo (opcional)", key=f"motivo-{clave}")
+            # Enter solo guarda el texto: el feedback se manda con 👍 o 👎.
+            motivo = st.text_input("Motivo (opcional) · después tocá 👍 o 👎", key=f"motivo-{clave}",
+                                   placeholder="ej.: es presencial")
             f1, f2 = st.columns(2)
             for columna, interes, etiqueta in ((f1, True, "👍 Me interesa"), (f2, False, "👎 No me interesa")):
                 if columna.button(etiqueta, key=f"{'si' if interes else 'no'}-{clave}"):
@@ -431,7 +432,7 @@ def mostrar_mensajes() -> None:
     ids = sorted({i for m in mensajes if m["tipo"] == "vacantes" for i in (m["datos"] or {}).get("ids", [])})
     tarjetas = {t["vacante"]["id"]: t for t in api.get("/vacantes", ids=",".join(ids))} if ids else {}
     finales = {cv["vacante_id"]: cv for cv in api.get("/cvs")} if any(m["tipo"] == "cv_final" for m in mensajes) else {}
-    # Costo de cada pedido, debajo de su última respuesta (como los tokens por mensaje de la demo GIntegraIA).
+    # Costo de cada pedido, debajo de su última respuesta.
     costos = {p["run_id"]: p for p in api.get(f"/conversaciones/{conv_id}/pedidos")} if mensajes else {}
     ultima_de_run = {m["run_id"]: m["id"] for m in mensajes if m["role"] == "assistant" and m.get("run_id")}
 

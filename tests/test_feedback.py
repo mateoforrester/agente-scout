@@ -6,7 +6,7 @@ from scout.schemas import Feedback, Perfil, Preferencias
 from scout.sources import FixtureSource
 from scout.tools import ExecutionContext, ToolCall, ToolPolicy, ToolRegistry
 from scout.tools.buscar_vacantes import crear_buscar_vacantes
-from scout.vacancy_repo import VacancyRepo
+from scout.memory.vacancy_repo import VacancyRepo
 
 VACANTES = {v.id: v for v in FixtureSource().buscar("", max_resultados=50).vacantes}
 PREFS = Preferencias(pais_residencia="AR", sueldo_minimo=3000, moneda="USD")
@@ -51,7 +51,7 @@ def test_no_propone_lo_que_ya_esta():
     assert proponer_preferencia(_feedback("es híbrida"), hibrida, prefs) is None
 
 
-# Pedido de Gabriel: mostrar que el feedback cambia el comportamiento. Antes de confirmar, la
+# El feedback cambia el comportamiento. Antes de confirmar, la
 # búsqueda deja pasar una vacante híbrida; después de confirmar la preferencia, la descarta.
 def test_el_feedback_confirmado_cambia_la_busqueda(tmp_path):
     memory = CandidateMemory(tmp_path / "memory.sqlite", "user-1")
