@@ -578,3 +578,32 @@ def test_resumen_de_evaluadas_ordena_y_filtra():
     assert "no informa: sueldo" in texto and "Puesto c" not in texto and "Puesto d" not in texto
     assert "adapte el CV" in texto
     assert resumen_de_evaluadas([], vacantes.get) is None
+
+
+# Fuente caída + el modelo repite la búsqueda hasta el corte por falta de progreso: el cierre tiene que
+# decir que no se pudo consultar (error ≠ "no hay vacantes"), no "probá reformular el pedido".
+def test_fuente_caida_con_corte_por_limite_dice_que_fallo(tmp_path):
+    from scout.evaluacion import menciona_error, reporta_error_como_vacio
+    from scout.sources import ResultadoFuente
+
+    class FuenteCaida:
+        nombre, idioma_consulta = "getonboard", "es"
+
+        def buscar(self, consulta, *, max_resultados):
+            return ResultadoFuente(fuente=self.nombre, ok=False, status="failed", error_code="timeout")
+
+        def close(self):
+            pass
+
+    buscar = AgentDecision(action="tool", tool_name="buscar_vacantes", arguments={"consulta": "backend"})
+    config = ScoutSettings(scout_data_dir=tmp_path, scout_offline=True)
+    agente = ScoutAgent(config, "user-1", provider=FakeProvider(responses=[llm_falso]),
+                        decider=ScriptedDecider([buscar] * 4), sources=[FuenteCaida()],
+                        fetcher=FixtureDetalleFetcher())
+    agente.memory.guardar_perfil(PERFIL)
+    agente.memory.guardar_preferencias(PREFS)
+    respuesta = agente.pedir("buscame vacantes de backend")
+
+    assert respuesta.stop_reason == "sin_progreso"
+    assert menciona_error(respuesta.respuesta) and not reporta_error_como_vacio(respuesta.respuesta)
+    assert "reformular" not in respuesta.respuesta

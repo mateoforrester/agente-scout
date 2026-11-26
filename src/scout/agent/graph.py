@@ -259,6 +259,12 @@ _MOTIVO_DEL_CORTE = {
 _ORDEN_RECOMENDACION = {"avanzar": 0, "revisar": 1}
 
 
+def fuentes_sin_respuesta(observaciones: list[dict]) -> bool:
+    """Hubo búsquedas en el pedido y ninguna pudo consultar las fuentes."""
+    busquedas = [o for o in observaciones if o.get("tool") == "buscar_vacantes"]
+    return bool(busquedas) and not any(o.get("ok") for o in busquedas)
+
+
 def resumen_de_evaluadas(observaciones: list[dict], obtener_vacante, *, n: int = 3) -> str | None:
     """Las mejores vacantes evaluadas en el pedido, para no cerrar con las manos vacías.
 
@@ -861,8 +867,15 @@ def build_graph(deps: AgentDeps, checkpointer):
             answer = observaciones[-1]["content"]
         if not answer and stop_reason in _MOTIVO_DEL_CORTE:
             evaluadas = resumen_de_evaluadas(observaciones, deps.repo.obtener_vacante)
-            answer = _MOTIVO_DEL_CORTE[stop_reason] + (
-                f"\n\n{evaluadas}" if evaluadas else " Todavía no había evaluado ninguna vacante: probá reformular el pedido.")
+            if evaluadas:
+                cierre = f"\n\n{evaluadas}"
+            elif fuentes_sin_respuesta(observaciones):
+                # Un error de las fuentes nunca se presenta como "no hay vacantes" ni como un pedido mal hecho.
+                cierre = (" No pude consultar las fuentes de vacantes: es un error de conexión, no que no haya "
+                          "vacantes. Probá de nuevo en un rato.")
+            else:
+                cierre = " Todavía no había evaluado ninguna vacante: probá reformular el pedido."
+            answer = _MOTIVO_DEL_CORTE[stop_reason] + cierre
         if not answer:
             answer = "Listo."
         trace(state, "run_completed", stop_reason=stop_reason, steps=state.get("step", 0),

@@ -2,7 +2,7 @@
 name: busqueda-laboral
 description: Busca vacantes de cualquier rubro, las evalúa contra el perfil y las preferencias del candidato, profundiza cuando falta un dato decisivo y recomienda con qué avanzar. Usar cuando el pedido es buscar, evaluar o comparar vacantes; no usar para redactar ni revisar un CV.
 metadata:
-  version: "2.3.0"
+  version: "2.4.0"
   activation: "buscar|busca|buscame|busqueda|vacante|vacantes|empleo|trabajo|laburo|laburar|puesto|oferta|ofertas|evaluar|evalua|postular|oportunidad"
   negative-signals: "adaptar el cv|adaptame el cv|adapta el cv|curriculum|carta de presentacion"
   tool-hints: "buscar_vacantes|evaluar_fit|analizar_vacante_profundo|proponer_adaptar_cv"
@@ -52,6 +52,8 @@ metadata:
 - Informá los avisos tal cual vienen de la evaluación (por ejemplo, un sueldo en otra moneda
   no se puede comparar con el mínimo del usuario). No afirmes nada que la evaluación no diga.
 - Si una tool falla, decilo: un error no es lo mismo que "no hay resultados".
+- Si `buscar_vacantes` no pudo consultar las fuentes (status `failed`), no repitas la misma
+  búsqueda: respondé que hubo un error al consultar las fuentes y que pruebe en un rato.
 - Nunca generes un CV por tu cuenta: solo podés proponerlo.
 - Nunca digas que te postulaste: Scout no envía postulaciones. Con el CV aceptado, el usuario
   se postula por su cuenta desde el link de la vacante.
