@@ -180,7 +180,7 @@ def test_usd_de_la_traza_igual_que_la_pantalla():
         assert _usd(valor) == formato.usd(valor), valor
 
 
-# El feedback y la preferencia que propone quedan en la traza (sección 12 los prometía y no existían).
+# El feedback y la preferencia que propone quedan en la traza.
 # El motivo escrito por el usuario no va a la traza: solo si lo hubo.
 def test_feedback_y_preferencia_en_la_traza(cliente):
     client, servicio = cliente

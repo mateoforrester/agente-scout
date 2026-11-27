@@ -4,8 +4,13 @@ Estructura en tres etapas — preparación, ejecución y persistencia — envolv
 con aprobaciones humanas que sobreviven a un reinicio (checkpoints):
 
     preparar → decidir ⇄ ejecutar_tool
-                  └─ proponer → aprobar_intencion (interrupt) → policy_intencion
-                       → generar_cv → revisar_cv (interrupt) → guardar_cv → decidir
+                  └─ proponer → aprobar_intencion (interrupt)
+                                  ├─ rechaza → rechazar_propuesta → decidir
+                                  └─ aprueba → policy_intencion → generar_cv → revisar_cv (interrupt)
+                                                                    ├─ acepta → guardar_cv → decidir
+                                                                    ├─ edita → validar_edicion → revisar_cv
+                                                                    └─ descarta → descartar_cv → decidir
+    preparar → pedido_explicito (botón "Adaptar CV": cuenta como la aprobación) → policy_intencion
     decidir (final o límite) → persistir → END
 
 Skills: en `preparar` se elige la skill del pedido (`busqueda-laboral` o
@@ -19,10 +24,9 @@ Decisiones de diseño:
 - Editar crea una versión nueva y vuelve a revisión; la edición del usuario no vuelve al
   generador (no se pisa lo que escribió).
 - Cada efecto pasa por el registro de acciones (idempotencia): un doble click no repite.
-- Límites explícitos de pasos, tool calls y tiempo.
+- Límites explícitos de pasos, tool calls, tiempo y costo.
 - Mínimo privilegio por skill: el modelo solo ve las tools que la skill declara en
-  `tool-hints`, además
-  de las que permite el estado del pedido. Una llamada a otra tool no se ejecuta.
+  `tool-hints` y que además permite el estado del pedido. Una llamada a otra tool no se ejecuta.
 - Progreso en vivo (`progreso.emitir`): cada nodo avisa qué está haciendo; quien corre el
   grafo en modo stream lo ve al instante.
 """

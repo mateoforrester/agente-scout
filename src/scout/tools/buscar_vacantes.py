@@ -34,7 +34,7 @@ DESCRIPCION = (
     "así que una frase larga da 0 resultados."
 )
 
-# Cantidad máxima de vacantes que pasan a evaluación por búsqueda (sección 10). Las que quedan
+# Cantidad máxima de vacantes que pasan a evaluación por búsqueda. Las que quedan
 # afuera se informan como `pendientes_ids`: el agente puede evaluarlas en un segundo lote.
 MAX_PARA_EVALUAR = 10
 # Cuántos ids pendientes se nombran en el texto que lee el agente (el resto va en la metadata).

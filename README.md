@@ -245,8 +245,9 @@ importan, no que nunca se equivoque con vacantes reales ambiguas.
 - **Las fuentes con API son mayormente tech y remoto.** Los sitios generales (LinkedIn, Bumeran,
   Computrabajo) no tienen API pública y no se hace scraping: para otros rubros, la vacante se pega a
   mano.
-- **Las vacantes de Himalayas no se profundizan:** su página bloquea la lectura automática, así que
-  Scout decide con la descripción que trae su API (que ya es el aviso completo).
+- **Las vacantes de Himalayas no se profundizan ni se revalidan:** su página bloquea la lectura
+  automática, así que Scout decide con la descripción que trae su API (que ya es el aviso completo)
+  y, antes de generar el CV, no puede confirmar que siga publicada.
 - **Sin RAG en esta versión:** el feedback se tiene en cuenta a través de las preferencias que
   confirmás (modalidad, sueldo o sector) y la vacante rechazada no vuelve a aparecer. Un rechazo por
   otro motivo ("no me gusta la empresa") queda guardado solo en esa vacante. Como evolución, se

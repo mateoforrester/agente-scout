@@ -98,7 +98,7 @@ Hay dos pausas reales: el grafo se detiene (`interrupt`) y espera la decisión d
 |---|---|---|
 | Qué ve el usuario | La vacante, su nota y el motivo de la propuesta | El CV adaptado, los avisos y las sugerencias del revisor |
 | Puede | **Aprobar** o **rechazar** (con comentario) | **Aceptar**, **editar** o **descartar** |
-| Después | Aprobar → control de permisos → se confirma que la vacante sigue publicada → se genera el CV. Rechazar → el agente sigue con otra opción | Aceptar → se guarda y se descarga en PDF. Editar → versión nueva, con aviso si agrega algo que no está en el perfil. Descartar → no se guarda |
+| Después | Aprobar → control de permisos → se confirma que la vacante sigue publicada (salvo en Himalayas, cuya página no se puede leer) → se genera el CV. Rechazar → el agente sigue con otra opción | Aceptar → se guarda y se descarga en PDF. Editar → versión nueva, con aviso si agrega algo que no está en el perfil. Descartar → no se guarda |
 
 - Cada decisión va atada al id, la versión y la huella de la propuesta: una aprobación vieja o un
   doble click se rechazan.
