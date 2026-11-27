@@ -119,8 +119,8 @@ El diagrama con los nombres reales de los nodos se genera desde el código:
 Requisitos: Python 3.12 o más nuevo (o Docker Compose 2.24 o más nuevo).
 
 ```bash
-git clone <url-del-repo>
-cd scout
+git clone https://github.com/mateoforrester/agente-scout.git
+cd agente-scout
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
@@ -182,12 +182,12 @@ rechaza. Una aprobación sobre una versión vieja devuelve 409.
 ## Evaluación
 
 ```bash
-pytest                                                    # 328 tests, sin red ni API key
+pytest                                                    # 329 tests, sin red ni API key
 python evals/run_evals.py --modo offline                  # examen con el modelo simulado
 python evals/run_evals.py --modo vivo --repeticiones 1    # examen con Gemini real (necesita la key)
 ```
 
-**Tests (328, con pytest).** De cada tool (`test_buscar_vacantes`, `test_evaluar_fit`,
+**Tests (329, con pytest).** De cada tool (`test_buscar_vacantes`, `test_evaluar_fit`,
 `test_analizar_vacante`, `test_cv`), del recorrido principal por el grafo con las dos pausas
 (`test_agent_graph`, `test_hitl`) y de punta a punta por la API y la interfaz (`test_api`,
 `test_app`).
