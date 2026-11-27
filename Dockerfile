@@ -1,5 +1,5 @@
-# Imagen de Scout: la misma para la API (FastAPI) y la interfaz (Streamlit), como
-# el Dockerfile del curso (Clase 14). Compose elige el comando de cada servicio.
+# Imagen de Scout: la misma para la API (FastAPI) y la interfaz (Streamlit).
+# Compose elige el comando de cada servicio.
 FROM python:3.12-slim
 
 WORKDIR /app

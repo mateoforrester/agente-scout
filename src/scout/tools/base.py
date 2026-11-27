@@ -1,19 +1,19 @@
 """Contrato de tools, policy y registry del agente.
 
-Basado en `tools.py` de la Clase 9. Mantiene la regla central: *"el modelo propone; la
+La regla central: *"el modelo propone; la
 aplicación valida, autoriza y ejecuta"*. Toda llamada pasa por el `ToolRegistry` en este
 orden: **¿existe? → ¿está disponible? → ¿argumentos válidos? → ¿autorizada? → ejecutar**.
 Disponibilidad no es autorización: la policy filtra qué ve el modelo y,
 además, revisa cada llamada concreta.
 
-Adaptado a Scout:
-- Roles del dominio: `candidato` (uso normal) y `solo_lectura` (evaluaciones y demos donde
+Roles:
+- Del dominio: `candidato` (uso normal) y `solo_lectura` (evaluaciones y demos donde
   no se debe generar nada). Ningún rol de Scout habilita `external_effect` ni `write`:
   Scout no envía nada fuera de la aplicación.
 - `allow_drafts` se activa solo cuando hay aprobación humana o pedido explícito (HITL):
   sin eso no se ejecutan tools `draft` (generar el CV) ni `local_write` (guardarlo
   como final). El agente nunca las ve: solo puede proponerlas.
-- Se quitó el modo "sin policy" de la clase: en Scout toda llamada lleva contexto y policy.
+- No hay modo "sin policy": toda llamada lleva contexto y policy.
 """
 
 from __future__ import annotations

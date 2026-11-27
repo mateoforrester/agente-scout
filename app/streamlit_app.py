@@ -1,4 +1,4 @@
-"""Interfaz de Scout (Streamlit): un cliente de la API, como enseña la Clase 14.
+"""Interfaz de Scout (Streamlit): un cliente de la API.
 
 Uso (desde `scout/`), con la API levantada:
     uvicorn scout.api:app --app-dir src --port 8000

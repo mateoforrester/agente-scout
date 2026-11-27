@@ -1,6 +1,6 @@
 """Servicio de aplicación de Scout: las operaciones del caso de uso, para cualquier cliente.
 
-Es el **servicio adaptador** de la Clase 14 (`CourseApplication` de `class14_service.py`): ofrece
+Es el **servicio adaptador** entre los clientes y el agente: ofrece
 lo que una persona hace con Scout —conversar, cargar el CV, pedir, decidir, dar feedback, bajar
 el CV, inspeccionar— y **no implementa HTTP** (eso es `api.py`) ni inventa otra máquina de estados:
 

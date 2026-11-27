@@ -32,7 +32,8 @@ Flujo principal:
 2. **Pedido.** Le escribís en el chat, por ejemplo: *"buscame vacantes de la última semana en base
    a mi perfil"*.
 3. **El agente decide.** Busca vacantes, las evalúa (nota de 0 a 100, fortalezas, faltantes, qué no
-   cumple) y, si le falta un dato decisivo como el sueldo, lee la página de la vacante.
+   cumple) y, si le falta un dato decisivo, como la modalidad o desde qué países se puede postular,
+   lee la página de la vacante.
 4. **Resultado.** Tarjetas con cada vacante, su nota y su recomendación: avanzar, revisar o
    descartar.
 5. **Vos aprobás.** Te propone adaptar el CV a la mejor vacante. Si aprobás, lo genera sin inventar

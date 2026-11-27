@@ -1,8 +1,7 @@
 """Evidencia de la API: recorre el contrato HTTP y escribe `evals/resultados/api_report.json`.
 
-Mismo patrón que `class14_report.json` del notebook de la Clase 14: el reporte registra lo
-**observado** al ejecutar (códigos HTTP, versiones, eventos), no que algo funciona porque sus
-archivos existan. Lo que este script no puede comprobar solo (Docker, Streamlit en el
+El reporte registra lo **observado** al ejecutar (códigos HTTP, versiones, eventos), no que algo
+funciona porque sus archivos existan. Lo que este script no puede comprobar solo (Docker, Streamlit en el
 navegador) queda como `"manual_pending"` y se completa con `--docker-verificado` (después de
 seguir los pasos de Compose) y `--navegador-verificado` (después de probar la app a mano). Corre en modo demo, en una carpeta temporal: no usa tus datos ni
 la red, y el reporte no guarda contenido del CV ni datos personales.

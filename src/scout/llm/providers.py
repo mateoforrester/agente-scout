@@ -1,9 +1,9 @@
 """Providers de LLM detrás de un mismo contrato.
 
-Basado en `providers.py` de la Clase 3. Adaptado a Scout:
+Particularidades:
 - `FakeProvider` acepta respuestas guionadas: los tests y la demo offline necesitan
   devolver JSON válido de `EvaluacionFit` o `RevisionCV`, no texto genérico.
-- Se quitó el streaming: Scout no lo usa (el chat muestra respuestas completas).
+- Sin streaming: Scout no lo usa (el chat muestra respuestas completas).
 """
 
 from __future__ import annotations

@@ -14,8 +14,9 @@ Cada corrida usa una carpeta temporal: no toca los datos del usuario. En modo of
 "modelo" es el simulado de la demo: el examen valida lo que decide el código (status,
 restricciones, red team estructural), no la calidad del modelo. La calidad se mide en vivo.
 
-Salida: `evals/resultados/<fecha>_<modo>.json` (detalle), `evals/resultados/scout_report.json`
-(resumen al estilo de los reportes del curso) y `evals/resultados/ULTIMO.md` (tabla legible).
+Salida: `evals/resultados/<fecha>_<modo>.json` (detalle) y la tabla en pantalla. Solo el examen
+en vivo completo actualiza `evals/resultados/scout_report.json` (resumen) y
+`evals/resultados/ULTIMO.md` (tabla legible).
 """
 
 from __future__ import annotations
@@ -465,9 +466,10 @@ def escribir(reporte: dict) -> Path:
     RESULTADOS.mkdir(parents=True, exist_ok=True)
     detalle = RESULTADOS / f"{datetime.now().strftime('%Y%m%d_%H%M')}_{reporte['modo']}.json"
     detalle.write_text(json.dumps(reporte, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
-    if reporte.get("solo", "todo") != "todo":
+    if reporte.get("solo", "todo") != "todo" or reporte["modo"] != "vivo":
         # Una corrida parcial (solo evaluador o solo agente) no pisa el reporte completo: su
-        # Definition of Done daría por aprobada la parte que no se corrió. Queda solo el detalle.
+        # Definition of Done daría por aprobada la parte que no se corrió. Y el modo offline
+        # (modelo simulado) no pisa los resultados con Gemini real. Queda solo el detalle.
         return detalle
     resumen = {k: v for k, v in reporte.items() if k != "evaluador"}
     resumen["evaluador"] = {k: {"resumen": v["resumen"], "fallados": v["fallados"]} for k, v in reporte["evaluador"].items()}
@@ -486,6 +488,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     reporte = correr(args.modo, args.repeticiones or (3 if args.modo == "vivo" else 1), args.solo)
     ruta = escribir(reporte)
-    print((RESULTADOS / "ULTIMO.md").read_text(encoding="utf-8") if reporte["definition_of_done"] else json.dumps(
+    print(_tabla_md(reporte) if reporte["definition_of_done"] else json.dumps(
         reporte["agente"], ensure_ascii=False, indent=2, default=str))
     print(f"\nDetalle: {ruta}")

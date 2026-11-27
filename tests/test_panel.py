@@ -21,7 +21,7 @@ def _eventos(agente, run_id):
     return agente.traces.read_all(run_id=run_id)
 
 
-# Cada nodo del grafo tiene su ficha (qué hace, quién decide, archivo, clase): no se desactualiza.
+# Cada nodo del grafo tiene su ficha (qué hace, quién decide, archivo): no se desactualiza.
 def test_cada_nodo_tiene_su_ficha(tmp_path):
     agente, _ = _agente(tmp_path)
     nodos = {n for n in agente.graph.get_graph().nodes if not n.startswith("__")}
@@ -150,7 +150,7 @@ def test_panel_por_la_api(tmp_path):
         datos = client.get(f"/conversaciones/{conv}/inspeccion").json()
         assert datos["grafo"]["nodos"]["aprobar_intencion"] == "esperando"
         assert datos["resumen"]["estado"] == "esperando" and datos["modelo"] and datos["decidido_por"]
-        assert "clases" not in datos and datos["pedidos"][0]["stop_reason"] == "esperando tu decisión"
+        assert datos["pedidos"][0]["stop_reason"] == "esperando tu decisión"
         assert client.get(f"/conversaciones/{conv}/pedidos").status_code == 200
         assert client.get("/conversaciones/no-existe/pedidos").status_code == 404
         totales = next(c for c in client.get("/conversaciones").json() if c["conv_id"] == conv)

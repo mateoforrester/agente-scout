@@ -1,15 +1,14 @@
 """Contrato de Human-in-the-Loop: propuestas versionadas y decisiones humanas.
 
-Basado en `hitl.py` de la Clase 11. Conserva sus garantías:
+Garantías:
 - Una aprobación autoriza **una propuesta concreta** (`action_id` + versión + `args_hash`),
   no "todo el run": una decisión sobre una versión vieja se rechaza.
 - **Edit** crea una versión nueva que vuelve a revisión; nunca equivale a aprobar.
 - **Reject** cierra la propuesta sin ejecutar nada.
 - Cada efecto tiene una `idempotency_key` propia: un doble click no lo repite.
 
-Adaptado a Scout: la pausa, el estado y los checkpoints los maneja LangGraph
-(`interrupt()` + `SqliteSaver`), así que no se incluyen `AgentRunState` ni el
-`JsonCheckpointStore` didáctico de la clase. Este módulo queda como la lógica pura de
+La pausa, el estado y los checkpoints los maneja LangGraph
+(`interrupt()` + `SqliteSaver`). Este módulo queda como la lógica pura de
 propuestas y decisiones, fácil de testear y usada desde los nodos del grafo.
 """
 

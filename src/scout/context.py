@@ -1,6 +1,6 @@
 """Context engineering: qué entra al prompt, en qué orden y con qué presupuesto.
 
-Basado en `context.py` de la Clase 10. *"El presupuesto se asigna; no se consume por
+*"El presupuesto se asigna; no se consume por
 accidente"*: cada sección tiene prioridad y tope propio, se reserva espacio
 para la respuesta y las secciones obligatorias (políticas, la vacante a evaluar) nunca
 se descartan en silencio.

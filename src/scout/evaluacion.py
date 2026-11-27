@@ -1,6 +1,6 @@
 """Evaluación de Scout: métricas, baselines y detectores del red team.
 
-Sigue la disciplina de evaluación del curso:
+Criterios de la evaluación:
 - casos congelados con su respuesta esperada en `evals/datos/`;
 - medir **por caso y en agregado** contra un **baseline** reproducible;
 - comparar calidad, latencia y costo frente al baseline;

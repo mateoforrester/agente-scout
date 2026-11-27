@@ -193,7 +193,7 @@ def traza_legible(eventos: list[dict]) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
-# Panel en vivo: grafo, llamadas al modelo, resumen y clases (solo leen eventos: no deciden nada)
+# Panel en vivo: grafo, llamadas al modelo y resumen (solo leen eventos: no deciden nada)
 # ---------------------------------------------------------------------------
 
 _ESTADO_DE_EVENTO = {"node_started": "corriendo", "node_completed": "hecho", "node_waiting": "esperando",

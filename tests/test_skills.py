@@ -7,7 +7,7 @@ from scout.skills_loader import SkillLoader
 SKILLS = SkillLoader(Path(__file__).resolve().parents[1] / "skills")
 
 
-# El selector de la clase elige la skill por el pedido, de cualquier rubro.
+# El selector elige la skill por el pedido, de cualquier rubro.
 @pytest.mark.parametrize("pedido, esperada", [
     ("buscame vacantes de backend python", "busqueda-laboral"),
     ("hay trabajo de atención al cliente remoto?", "busqueda-laboral"),

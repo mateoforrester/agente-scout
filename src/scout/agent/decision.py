@@ -1,6 +1,6 @@
 """Decisión estructurada del agente en cada paso del loop.
 
-Basado en `AgentDecision` del Agent Loop de la Clase 9: en cada vuelta el modelo propone
+En cada vuelta del Agent Loop, el modelo propone
 **una** cosa, usar una tool o terminar. La decisión es un dato que la aplicación valida,
 no una acción ejecutada.
 """

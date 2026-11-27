@@ -1,21 +1,21 @@
 """Carga de skills en formato Agent Skill (carpeta con `SKILL.md` + `references/`).
 
-Basado en `SkillLoader` de la Clase 10, con *progressive disclosure*: primero solo el
+Con *progressive disclosure*: primero solo el
 frontmatter, después el cuerpo de la skill elegida y recién cuando hace falta cada
 recurso. Cada lectura queda registrada para poder explicar qué skill y qué
 versión se usó.
 
 Cómo se usa en Scout:
 - La skill **orienta al agente**: en la preparación se elige una por el pedido del usuario
-  (`choose`, el selector léxico explicable de la clase) y su cuerpo entra al contexto del
+  (`choose`, un selector léxico explicable) y su cuerpo entra al contexto del
   agente. El agente usa las tools; la skill no ejecuta nada.
 - Las tools leen recursos de la skill como datos (`load_resource`): `evaluar_fit` la rúbrica
   de `busqueda-laboral`, `adaptar_cv` las reglas y el checklist de `adaptacion-cv`.
 - La skill no da permisos: la autorización sigue en `ToolRegistry`/`ToolPolicy`.
 
-Adaptado a Scout:
-- La metadata usa claves sin prefijo `course-` (`version`, `activation`,
-  `negative-signals`, `tool-hints`, `resources`, `tags`).
+Detalles:
+- Claves de la metadata: `version`, `activation`, `negative-signals`, `tool-hints`,
+  `resources`, `tags`.
 - La comparación ignora tildes además de mayúsculas ("búscame" = "buscame").
 - Los eventos no se acumulan: el grafo los vacía con `drain_events()` y los escribe en la
   traza del run.
@@ -136,7 +136,7 @@ class SkillLoader:
 
     @staticmethod
     def _score(query: str, entry: dict) -> tuple[int, list[str], list[str]]:
-        """Selector léxico explicable de la clase: +2 por señal positiva, -3 por negativa, +1 por tag."""
+        """Selector léxico explicable: +2 por señal positiva, -3 por negativa, +1 por tag."""
         text = _normalize(query)
         positive = [_normalize(item) for item in entry["activation"]["when"]]
         negative = [_normalize(item) for item in entry["activation"]["when_not"]]

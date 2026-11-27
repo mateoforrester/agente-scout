@@ -1,11 +1,9 @@
 """Trazas de ejecución y costo por run.
 
-Basado en `JsonlTraceStore` (Clase 3) y en `sanitize_for_trace` del Agent Loop (Clase 9).
 Cada evento queda en una línea JSON con `run_id` y `session_id`. Antes de persistir, se
 enmascaran claves sensibles: las trazas nunca guardan secretos.
 
-Adaptado a Scout: se agregó el cálculo de costo por run a partir de los tokens que
-informa el provider (tokenomics).
+También calcula el costo de cada run a partir de los tokens que informa el provider.
 """
 
 from __future__ import annotations

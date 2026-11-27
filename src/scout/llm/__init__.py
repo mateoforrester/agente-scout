@@ -1,7 +1,6 @@
 """Capa de modelos: contrato de provider, errores y reintentos.
 
-Basada en `providers.py`, `errors.py` y `resilience.py` de la Clase 3 (Python profesional
-para LLMs). El resto de Scout depende del contrato `LLMProvider`, nunca del SDK de Gemini
+El resto de Scout depende del contrato `LLMProvider`, nunca del SDK de Gemini
 directamente: así los tests y la demo offline usan `FakeProvider` sin red ni costo.
 """
 

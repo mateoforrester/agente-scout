@@ -1,7 +1,7 @@
 """Grafo del agente con LangGraph.
 
-Estructura en tres etapas — preparación, ejecución y persistencia — envolviendo el Agent Loop
-de la Clase 9, con aprobaciones humanas que sobreviven a un reinicio (checkpoints):
+Estructura en tres etapas — preparación, ejecución y persistencia — envolviendo el Agent Loop,
+con aprobaciones humanas que sobreviven a un reinicio (checkpoints):
 
     preparar → decidir ⇄ ejecutar_tool
                   └─ proponer → aprobar_intencion (interrupt) → policy_intencion

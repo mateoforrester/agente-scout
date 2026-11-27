@@ -2,7 +2,7 @@
 
 Función pura y testeable sin Streamlit. Los nodos, las aristas y sus fichas vienen de la API
 (`/arquitectura`, leída del grafo compilado): acá no hay ningún nombre de nodo escrito a mano.
-Colores: leyenda del laboratorio de la Clase 13 (ver `estilo.py`).
+Colores: la leyenda de `estilo.py`.
 """
 
 from __future__ import annotations

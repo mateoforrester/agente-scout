@@ -1,7 +1,7 @@
 """Configuración validada de Scout.
 
-Basada en `Settings` de la Clase 3 (pydantic-settings + `SecretStr`, modo seguro por
-defecto, validación del modo vivo) y extendida con lo propio de Scout: rutas de datos,
+Usa pydantic-settings + `SecretStr`, con modo seguro por defecto y validación del modo vivo,
+más lo propio de Scout: rutas de datos,
 fuentes de vacantes y límites del agente.
 """
 

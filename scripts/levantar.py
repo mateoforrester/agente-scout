@@ -1,7 +1,7 @@
 """Levanta Scout local con un solo comando: la API (FastAPI) y la interfaz (Streamlit).
 
-Es lo mismo que las dos terminales del notebook de la Clase 14 (Uvicorn en una, Streamlit en
-otra), pero juntas, para la demo:
+Equivale a abrir dos terminales (Uvicorn en una, Streamlit en otra), pero juntas, para la
+demo:
 
     python scripts/levantar.py                 # desde scout/
 

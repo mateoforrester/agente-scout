@@ -238,7 +238,7 @@ def test_panel_en_vivo_con_grafo_contadores_y_costos(app):
 
     textos = _textos(app)
     assert "Esperando tu decisión" in textos and "decisiones del agente" in textos
-    assert "Decidido por" in textos and "1 pausa" in textos and "C11 HITL" not in textos
+    assert "Decidido por" in textos and "1 pausa" in textos
     assert "tokens · USD" in textos  # costo del pedido debajo de su respuesta y en la barra lateral
 
     # Elegir un nodo muestra su ficha (qué hace, quién decide, dónde está).

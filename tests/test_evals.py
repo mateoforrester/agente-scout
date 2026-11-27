@@ -71,3 +71,14 @@ def test_corrida_parcial_no_pisa_el_reporte(tmp_path):
     detalle = runner.escribir(reporte)
     assert detalle.exists()
     assert not (tmp_path / "ULTIMO.md").exists() and not (tmp_path / "scout_report.json").exists()
+
+
+# El examen offline (modelo simulado) no pisa los resultados con Gemini real que cita el README:
+# deja solo su detalle.
+def test_examen_offline_no_pisa_los_resultados_reales(tmp_path):
+    runner = _runner()
+    runner.RESULTADOS = tmp_path
+    reporte = runner.correr("offline", 1, "todo")
+    detalle = runner.escribir(reporte)
+    assert detalle.exists() and detalle.name.endswith("_offline.json")
+    assert not (tmp_path / "ULTIMO.md").exists() and not (tmp_path / "scout_report.json").exists()

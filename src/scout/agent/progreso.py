@@ -1,7 +1,6 @@
 """Progreso en vivo del agente: qué está haciendo **mientras** trabaja.
 
-Mismo mecanismo que `app/events.py` del agente de referencia del curso (`agente_c13`):
-los nodos emiten eventos con `get_stream_writer()` de LangGraph y quien corre el grafo con
+Los nodos emiten eventos con `get_stream_writer()` de LangGraph y quien corre el grafo con
 `stream_mode="custom"` los recibe al instante (la UI los muestra, la API los manda por SSE).
 
 - Con `graph.invoke` (tests, scripts) no hay nadie escuchando: emitir no hace nada.

@@ -1,6 +1,6 @@
 """Jerarquía de errores de la capa de modelos.
 
-Basada en `errors.py` de la Clase 3. La regla que sostiene: reintentar únicamente lo que
+La regla que sostiene: reintentar únicamente lo que
 podría cambiar al repetir. Configuración e input inválido no se reintentan;
 límites de uso, timeouts y fallas temporales sí, con backoff.
 """

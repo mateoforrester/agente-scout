@@ -1,6 +1,6 @@
 """Paleta y estilos del panel "Qué está haciendo Scout", en un solo lugar.
 
-Los colores siguen la leyenda del laboratorio de la Clase 13 (`agente_c13`): azul ejecutando,
+Leyenda de colores: azul ejecutando,
 verde completado, ámbar esperando a la persona, rojo error; gris lo que no se ejecutó. Relleno
 suave y borde fuerte; el texto va oscuro sobre el relleno, y los chips usan transparencias para
 leerse en tema claro y oscuro de Streamlit.

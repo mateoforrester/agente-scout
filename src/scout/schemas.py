@@ -1,6 +1,6 @@
 """Contratos de datos de Scout.
 
-Siguen la práctica de la Clase 2: el modelo propone datos con una forma validada por Pydantic,
+El modelo propone datos con una forma validada por Pydantic,
 y la aplicación conserva la decisión. Se separa lo que devuelve el LLM
 (`EvaluacionFit`) de lo que decide la aplicación (`ResultadoFit`).
 """

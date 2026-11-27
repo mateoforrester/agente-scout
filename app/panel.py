@@ -1,7 +1,7 @@
 """Panel "Actividad del agente": qué está haciendo Scout, en vivo.
 
-Toma como referencia el laboratorio de la Clase 13 (grafo con colores, "decidido por", traza
-"quién decidió, qué ejecutó, qué devolvió"), más el estado arriba, las llamadas al modelo con
+Muestra el grafo con colores, "decidido por", la traza ("quién decidió, qué ejecutó, qué
+devolvió"), el estado arriba, las llamadas al modelo con
 tokens y ms, y los pedidos con su costo. **Solo observa**: todo
 sale de la API (la traza y el checkpoint del backend); la interfaz no decide ni calcula nada del
 agente, y no importa `scout`.

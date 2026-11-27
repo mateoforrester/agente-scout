@@ -1,4 +1,4 @@
-# Base del curso (ai_agent_project/requirements.txt)
+# Base: configuración, validación, tests y SDK de Gemini
 python-dotenv>=1.0,<2.0
 pydantic>=2.0,<3.0
 pydantic-settings>=2.0,<3.0

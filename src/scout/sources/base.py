@@ -1,6 +1,6 @@
 """Contrato común de las fuentes y helpers de normalización.
 
-El contrato sigue el patrón de adaptador de la Clase 13: la respuesta de cada integración
+Patrón adaptador: la respuesta de cada integración
 se normaliza a una forma estable `{ok, status, data, error_code, latency_ms}`, y el
 resto del agente no conoce los detalles de cada API.
 """

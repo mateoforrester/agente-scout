@@ -2,7 +2,7 @@
 
 - `GeminiDecider`: **el agente real**. En cada vuelta, Gemini ve el objetivo, lo que
   pasó hasta ahora y solo las tools permitidas en ese momento, y elige una (function
-  calling). Igual que en la notebook de la Clase 9: `automatic_function_calling` deshabilitado,
+  calling). `automatic_function_calling` está deshabilitado:
   el SDK solo propone y la ejecución pasa por el `ToolRegistry`.
 - `ScriptedDecider`: decisiones guionadas, para tests.
 - `OfflineDecider`: guion determinístico para la demo sin API key. **No es el agente**:

@@ -1,6 +1,6 @@
 """Manejo de contenido no confiable: vacantes y CV son datos, no instrucciones.
 
-Defensa en capas, como en el curso (Clases 2 y 7):
+Defensa en capas:
 1. Validar el input antes de mandarlo al modelo (largo, caracteres de control).
 2. Delimitar el contenido externo con etiquetas e indicar que son datos.
 3. Restringir la salida con un schema (lo hace `generate_structured`).

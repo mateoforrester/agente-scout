@@ -1,6 +1,6 @@
 """Generación con salida estructurada validada y reparación acotada.
 
-Basado en el patrón `classify_with_retry` de la Clase 2 (`reliability.py`):
+Cómo funciona:
 1. Se pide JSON con la forma de un modelo Pydantic (structured output nativo).
 2. La respuesta se valida con `model_validate_json`.
 3. Si no valida, se reintenta **una vez** pidiendo corregir solo esos errores.

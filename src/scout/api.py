@@ -1,6 +1,6 @@
 """API HTTP de Scout con FastAPI: la frontera de entrada al agente.
 
-Como `class14_api.py` del curso: cada endpoint valida el JSON con Pydantic, llama **una**
+Cada endpoint valida el JSON con Pydantic, llama **una**
 operación de `ScoutService` y traduce los errores de dominio a códigos HTTP. La lógica del
 agente no vive acá. La interfaz de Streamlit es un cliente más de esta API: no importa el agente
 .

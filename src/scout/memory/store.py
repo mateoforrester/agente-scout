@@ -1,15 +1,14 @@
 """Memoria persistente con gobierno: Write Gate, scope, provenance, TTL y supersede.
 
-Basado en `memory.py` de la Clase 10 (SQLite). Conserva sus garantías:
+Sobre SQLite. Garantías:
 - **Write Gate**: no persiste datos sensibles, no confirmados, transitorios ni resultados
   crudos de tools.
 - **Scope**: el aislamiento por usuario lo aplica el store, no el modelo.
 - **Provenance**: cada recuerdo guarda `source`, `confidence`, `priority` y vigencia.
 - **Supersede**: reemplazar un recuerdo es atómico y preserva el historial.
 
-Adaptado a Scout: el scope es `user_id` + `project_id` + `session_id` (se quitó
-`course_id`, propio del ejemplo de clase) y se agregó `purge_scope` para que el usuario
-pueda borrar definitivamente sus datos.
+El scope es `user_id` + `project_id` + `session_id`, y `purge_scope` permite que el usuario
+borre definitivamente sus datos.
 """
 
 from __future__ import annotations
