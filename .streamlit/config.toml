@@ -5,3 +5,21 @@ toolbarMode = "minimal"
 
 [browser]
 gatherUsageStats = false
+
+# Tema: azul como acento, grises neutros y tipografía Inter.
+[theme]
+base = "light"
+primaryColor = "#2563EB"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F3F6FA"
+textColor = "#0F172A"
+linkColor = "#2563EB"
+borderColor = "#E2E8F0"
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+baseRadius = "medium"
+baseFontSize = 15
+
+[theme.sidebar]
+backgroundColor = "#F8FAFC"
+secondaryBackgroundColor = "#EEF2F7"
+borderColor = "#E2E8F0"

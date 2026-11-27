@@ -505,6 +505,7 @@ def build_graph(deps: AgentDeps, checkpointer):
             }, ensure_ascii=False),
             "preferencias": prefs.model_dump_json() if prefs else "",
             "vacantes_evaluadas": recientes,
+            "vacantes_pendientes": conversacion.get("pendientes", ""),
             "conversacion_resumen": conversacion.get("resumen", ""),
             "conversacion_reciente": conversacion.get("reciente", ""),
         }

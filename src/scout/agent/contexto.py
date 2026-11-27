@@ -4,12 +4,12 @@ Lo que el agente lee para decidir el próximo paso se arma con `ContextBuilder`,
 presupuesto por sección, en este orden:
 
     reglas (system prompt) → skill cargada → memoria (perfil, preferencias, vacantes ya
-    evaluadas) → resumen de la conversación → mensajes recientes → pedido actual →
-    observaciones de este pedido
+    evaluadas, vacantes por evaluar de la última búsqueda) → resumen de la conversación →
+    mensajes recientes → pedido actual → observaciones de este pedido
 
 - **Obligatorias**: skill, perfil y pedido. Si no entran, falla: es preferible a mandar un
   contexto que viola el contrato.
-- **Opcionales con tope**: preferencias, vacantes evaluadas, conversación y observaciones
+- **Opcionales con tope**: preferencias, vacantes evaluadas y por evaluar, conversación y observaciones
   viejas. Si no entran, se descartan y queda registrado (`dropped`).
 - **Context rot**: las observaciones recientes van completas; las viejas se
   compactan a una línea y se deduplican. Las decisiones del usuario (un rechazo, con su
@@ -73,7 +73,7 @@ def armar_contexto_agente(
 
     Args:
         secciones: Lo fijo del pedido, calculado en `preparar`: `skill_titulo`, `skill`,
-            `perfil`, `preferencias`, `vacantes_evaluadas`, `conversacion_resumen`,
+            `perfil`, `preferencias`, `vacantes_evaluadas`, `vacantes_pendientes`, `conversacion_resumen`,
             `conversacion_reciente` (las opcionales pueden faltar o venir vacías).
         objetivo: Pedido actual del usuario.
         observaciones: Lo que pasó en este pedido (resultados de tools y decisiones).
@@ -93,6 +93,7 @@ def armar_contexto_agente(
     builder.add("Perfil", secciones["perfil"], priority=10, required=True, max_tokens=800)
     opcional("Preferencias", "preferencias", 9, 600)
     opcional("Vacantes evaluadas recientes", "vacantes_evaluadas", 7, 800)
+    opcional("Vacantes por evaluar de la última búsqueda", "vacantes_pendientes", 7, 600)
     opcional("Resumen de la conversación", "conversacion_resumen", 4, 400)
     opcional("Mensajes recientes", "conversacion_reciente", 6, 800)
     builder.add("Pedido del usuario", objetivo, priority=10, required=True, max_tokens=300)

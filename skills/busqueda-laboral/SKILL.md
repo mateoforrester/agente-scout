@@ -2,7 +2,7 @@
 name: busqueda-laboral
 description: Busca vacantes de cualquier rubro, las evalúa contra el perfil y las preferencias del candidato, profundiza cuando falta un dato decisivo y recomienda con qué avanzar. Usar cuando el pedido es buscar, evaluar o comparar vacantes; no usar para redactar ni revisar un CV.
 metadata:
-  version: "2.4.0"
+  version: "2.5.0"
   activation: "buscar|busca|buscame|busqueda|vacante|vacantes|empleo|trabajo|laburo|laburar|puesto|oferta|ofertas|evaluar|evalua|postular|oportunidad"
   negative-signals: "adaptar el cv|adaptame el cv|adapta el cv|curriculum|carta de presentacion"
   tool-hints: "buscar_vacantes|evaluar_fit|analizar_vacante_profundo|proponer_adaptar_cv"
@@ -29,6 +29,10 @@ metadata:
    más parecidas al pedido y al perfil.
    - **Segundo lote**: si ninguna quedó "avanzar" y la búsqueda informó `pendientes_ids`,
      evaluá las siguientes (hasta 10 por llamada) antes de responder. Una sola vez por pedido.
+   - **"Evaluá las que faltan"** (o "el resto", "las otras"): si el contexto trae "Vacantes por
+     evaluar de la última búsqueda", llamá `evaluar_fit` con esos ids (hasta 10 por llamada),
+     **sin volver a buscar**, y seguí el workflow con los resultados (proponer, responder). Si
+     no hay vacantes por evaluar, decilo.
 3. **Profundizar solo si vale la pena**: si una vacante relevante quedó "revisar" en
    `FALTA_INFO` por un dato que decide (modalidad, países, seniority), usá
    `analizar_vacante_profundo` y después volvé a evaluarla. No profundices vacantes con fit bajo
@@ -69,6 +73,8 @@ metadata:
 - "Buscame vacantes de diseño" → evaluar → ninguna "avanzar" y quedan `pendientes_ids` →
   evaluar esas → proponer la mejor "avanzar" o, si no hay, responder con las mejores y qué les
   falta.
+- "Evaluá las que faltan" (el contexto trae 9 "Vacantes por evaluar") → `evaluar_fit` con esos
+  9 ids, sin buscar → proponer la mejor "avanzar" o responder con las mejores.
 - "Quiero algo de backend con Python" → consulta "backend python", consulta_en "python
   backend" → evaluar → proponer.
 - "Buscame vacantes de la última semana en base a mi perfil" (perfil de Data Engineer con

@@ -115,7 +115,7 @@ def test_guarda_versiones(tmp_path):
     repo, registry = _preparar(tmp_path, FakeProvider(responses=[evaluador_falso]))
     _evaluar(registry, ["fixture:001"])
     guardada = repo.ultima_evaluacion("user-1", "fixture:001")
-    assert guardada.version_skill == "2.4.0" and guardada.version_prompt == "evaluar_fit/v2"
+    assert guardada.version_skill == "2.5.0" and guardada.version_prompt == "evaluar_fit/v2"
 
 
 # Re-autorización de la llamada concreta: ids inexistentes u otro usuario se bloquean.

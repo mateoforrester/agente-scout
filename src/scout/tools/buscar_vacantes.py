@@ -82,8 +82,14 @@ def _alternar_por_grupos(vacantes: list[Vacante], orden: dict[str, tuple]) -> li
     return _alternar_fuentes(nuevas) + _alternar_fuentes(vistas)
 
 
+# Siglas de 2 letras que sí dicen algo del puesto. Las demás palabras de 1 o 2 letras ("de", "la",
+# "en", "of") se ignoran porque no distinguen vacantes; estas sí: sin ellas, "ai engineer"
+# quedaría reducido a "engineer".
+_SIGLAS = {"ai", "ia", "ml", "ux", "ui", "qa", "bi", "hr", "rh", "pm", "cx", "go", "js", "ts"}
+
+
 def _tokens(texto: str) -> set[str]:
-    return {token for token in slugify(texto).split("_") if len(token) > 2}
+    return {token for token in slugify(texto).split("_") if len(token) > 2 or token in _SIGLAS}
 
 
 def palabras_de_la_consulta(*consultas: str | None) -> set[str]:
@@ -108,13 +114,16 @@ def palabras_del_perfil(perfil: Perfil, prefs: Preferencias | None) -> set[str]:
 def puntaje_de_relevancia(vacante: Vacante, *, palabras_perfil: set[str], palabras_consulta: set[str]) -> int:
     """Qué tan parecida es la vacante a lo que se buscó y al perfil. Gratis y sin IA.
 
-    Cuenta palabras en común: pesa más lo que se pidió (la consulta) y lo que aparece en el
-    título que lo que aparece solo en la descripción. Solo ordena: no descarta nada ni reemplaza
-    la evaluación del modelo, decide **cuáles se evalúan primero** cuando hay más de 10.
+    Cuenta palabras en común. Lo que se pidió manda: cada palabra de la consulta en el título
+    vale más que todas las del perfil juntas (si no, un perfil con muchas tecnologías le gana al
+    pedido: "ai engineer" terminaría priorizando "Full-Stack Engineer (Java + TypeScript)").
+    Después pesa el perfil en el título y, por último, la descripción. Solo ordena: no descarta
+    nada ni reemplaza la evaluación del modelo, decide **cuáles se evalúan primero** cuando hay
+    más de 10.
     """
     titulo = _tokens(vacante.titulo)
     descripcion = _tokens(vacante.descripcion)
-    return (3 * len(palabras_consulta & titulo) + 2 * len(palabras_perfil & titulo)
+    return (10 * len(palabras_consulta & titulo) + 2 * len(palabras_perfil & titulo)
             + len((palabras_consulta | palabras_perfil) & descripcion))
 
 

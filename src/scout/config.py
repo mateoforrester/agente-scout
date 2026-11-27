@@ -56,7 +56,7 @@ class ScoutSettings(BaseSettings):
     scout_user_id: str = Field(default="local", min_length=1)
     scout_offline: bool = True
 
-    # -- Límites del agente: "un agente no es un while True" -----
+    # -- Límites del agente: el loop siempre termina -----
     scout_max_steps: int = Field(default=12, ge=1, le=50)
     scout_max_tool_calls: int = Field(default=20, ge=1, le=100)
     scout_max_analisis_profundos: int = Field(default=3, ge=0, le=10)
@@ -65,7 +65,7 @@ class ScoutSettings(BaseSettings):
     # + adaptar el CV (150 s) con margen; cada tool corta sola antes de su propio timeout.
     scout_run_timeout_seconds: float = Field(default=300.0, gt=0)
     scout_max_vueltas_revisor: int = Field(default=2, ge=0, le=5)
-    # Tope de costo estimado por pedido ("pasos, llamadas, tokens, tiempo o costo").
+    # Tope de costo estimado por pedido (además de los de pasos, tools y tiempo).
     # Un pedido completo medido con Gemini Flash Lite (buscar, evaluar 10, proponer, generar
     # y guardar el CV) costó ~USD 0,03 (67.000 tokens de entrada).
     scout_max_costo_usd_por_run: float = Field(default=0.10, gt=0)

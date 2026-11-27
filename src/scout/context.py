@@ -1,7 +1,6 @@
 """Context engineering: qué entra al prompt, en qué orden y con qué presupuesto.
 
-*"El presupuesto se asigna; no se consume por
-accidente"*: cada sección tiene prioridad y tope propio, se reserva espacio
+Cada sección tiene un lugar reservado: prioridad y tope propio, se reserva espacio
 para la respuesta y las secciones obligatorias (políticas, la vacante a evaluar) nunca
 se descartan en silencio.
 """

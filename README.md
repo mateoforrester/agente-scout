@@ -35,7 +35,8 @@ Flujo principal:
    cumple) y, si le falta un dato decisivo, como la modalidad o desde qué países se puede postular,
    lee la página de la vacante.
 4. **Resultado.** Tarjetas con cada vacante, su nota y su recomendación: avanzar, revisar o
-   descartar.
+   descartar. Evalúa de a 10: si la búsqueda trajo más, te avisa cuántas quedan y las evalúa si le
+   pedís *"evaluá las que faltan"*.
 5. **Vos aprobás.** Te propone adaptar el CV a la mejor vacante. Si aprobás, lo genera sin inventar
    nada que no esté en tu perfil, y lo aceptás, lo editás o lo descartás.
 6. **Final.** Descargás el CV en PDF, con el link a la vacante para postularte por tu cuenta.
@@ -78,7 +79,7 @@ El diagrama con los nombres reales de los nodos se genera desde el código:
 
   | Tool | Qué hace |
   |---|---|
-  | `buscar_vacantes` | Busca en las fuentes, quita duplicados, descarta sin gastar en el modelo lo que no cumple y elige las 10 más parecidas al perfil |
+  | `buscar_vacantes` | Busca en las fuentes, quita duplicados, descarta sin gastar en el modelo lo que no cumple y elige las 10 más parecidas al pedido (primero) y al perfil; las demás quedan por evaluar y se evalúan si el usuario lo pide |
   | `evaluar_fit` | Pone nota a cada vacante; el código aplica las restricciones duras y la recomendación |
   | `analizar_vacante_profundo` | Lee la página de una vacante para encontrar un dato que falta; cada dato viene con su cita textual |
   | `proponer_adaptar_cv` | Propone adaptar el CV. No genera nada: deja la pausa para que apruebes |
@@ -183,12 +184,12 @@ rechaza. Una aprobación sobre una versión vieja devuelve 409.
 ## Evaluación
 
 ```bash
-pytest                                                    # 330 tests, sin red ni API key
+pytest                                                    # 335 tests, sin red ni API key
 python evals/run_evals.py --modo offline                  # examen con el modelo simulado
 python evals/run_evals.py --modo vivo --repeticiones 1    # examen con Gemini real (necesita la key)
 ```
 
-**Tests (330, con pytest).** De cada tool (`test_buscar_vacantes`, `test_evaluar_fit`,
+**Tests (335, con pytest).** De cada tool (`test_buscar_vacantes`, `test_evaluar_fit`,
 `test_analizar_vacante`, `test_cv`), del recorrido principal por el grafo con las dos pausas
 (`test_agent_graph`, `test_hitl`) y de punta a punta por la API y la interfaz (`test_api`,
 `test_app`).

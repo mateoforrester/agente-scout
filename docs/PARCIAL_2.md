@@ -50,7 +50,7 @@ mejores vacantes que ya evaluó.
 
 | Tool | Quién la usa | Qué hace | Controles |
 |---|---|---|---|
-| `buscar_vacantes` | El agente | Busca en las fuentes, deduplica, descarta sin gastar en el modelo lo que no cumple y elige las 10 más parecidas al perfil; informa las que quedan pendientes | Una fuente caída deja el resultado `partial`: nunca "no hay vacantes" |
+| `buscar_vacantes` | El agente | Busca en las fuentes, deduplica, descarta sin gastar en el modelo lo que no cumple y elige las 10 más parecidas al pedido (primero) y al perfil; las demás quedan por evaluar: el chat avisa cuántas son y el agente las evalúa si el usuario pide "evaluá las que faltan" | Una fuente caída deja el resultado `partial`: nunca "no hay vacantes" |
 | `evaluar_fit` | El agente | Le pone nota (0–100) a cada vacante con Gemini, con fortalezas, gaps y faltantes. El código aplica las restricciones duras y la recomendación (avanzar / revisar / descartar) | En lote y en paralelo. Si Gemini falla, la vacante queda `ERROR`, nunca "fit bajo". Lo que no cambió se reutiliza sin llamar al modelo |
 | `analizar_vacante_profundo` | El agente | Lee la página de una vacante para encontrar un dato que falta (sueldo, modalidad) | Cada dato tiene que venir con su cita textual de la página. Máximo 3 por pedido |
 | `proponer_adaptar_cv` | El agente | Propone adaptar el CV a una vacante. **No genera nada**: deja la pausa para que el usuario apruebe | Por su cuenta, solo vacantes "avanzar", abiertas y que cumplen las restricciones |
@@ -83,9 +83,9 @@ simulado.
 | Vacantes, evaluaciones, CVs, conversaciones y chat | Base de datos de Scout (SQLite) | El historial: qué se evaluó, qué se rechazó, qué CV se aceptó |
 | Qué pasó y cuánto costó | Traza (JSONL) | Cada decisión, tool y pausa, sin datos personales |
 
-El agente ve en su contexto el perfil, las preferencias, las vacantes evaluadas recientes y el chat
-de la conversación actual, ya resumido. Así entiende "adaptame el CV para la segunda" sin volver a
-buscar.
+El agente ve en su contexto el perfil, las preferencias, las vacantes evaluadas recientes, las que
+quedaron por evaluar en la última búsqueda y el chat de la conversación actual, ya resumido. Así
+entiende "adaptame el CV para la segunda" o "evaluá las que faltan" sin volver a buscar.
 
 Antes de mandar el CV a Gemini se ocultan los datos personales (DNI, teléfono, email, dirección).
 "Borrar todo" elimina perfil, conversaciones, CVs, checkpoints y traza.

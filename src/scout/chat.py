@@ -7,7 +7,7 @@ a la UI cómo dibujarlos:
 | tipo | Qué muestra |
 |---|---|
 | `texto` | Un mensaje común |
-| `vacantes` | Tarjetas de las vacantes evaluadas (con feedback y "Adaptar CV") y las descartadas |
+| `vacantes` | Tarjetas de las vacantes evaluadas (con feedback y "Adaptar CV"), las descartadas y cuántas quedan por evaluar |
 | `propuesta` | HITL 1: "¿Te adapto el CV para…?" con aprobar / rechazar |
 | `cv` | HITL 2: preview del CV con avisos, sugerencias, diff y aceptar / editar / descartar |
 | `cv_final` | El CV aceptado, para descargar en PDF |
@@ -52,6 +52,27 @@ def _ms_desde(inicio: float) -> int:
     return round((time.perf_counter() - inicio) * 1000)
 
 
+def pendientes_de_la_busqueda(eventos: list[dict]) -> list[str] | None:
+    """Las vacantes de la última búsqueda del pedido que quedaron por evaluar.
+
+    La búsqueda informa `pendientes_ids` (las que no entraron en el lote de 10); las que el
+    agente evaluó después, en el mismo pedido, ya no cuentan. Devuelve `None` si el pedido no
+    buscó (por ejemplo, "evaluá las que faltan"): ahí valen las de la búsqueda anterior.
+    """
+    pendientes: list[str] | None = None
+    evaluadas: set[str] = set()
+    for evento in eventos:
+        payload = evento["payload"]
+        if evento["event"] != "observation":
+            continue
+        metadata = payload.get("metadata") or {}
+        if payload.get("tool") == "buscar_vacantes":
+            pendientes = list(metadata.get("pendientes_ids") or [])
+        elif payload.get("tool") == "evaluar_fit":
+            evaluadas.update(r["vacante_id"] for r in metadata.get("resultados", []))
+    return None if pendientes is None else [vid for vid in pendientes if vid not in evaluadas]
+
+
 def _conteo_del_perfil(perfil: Perfil) -> dict[str, int]:
     """Cuántos ítems tiene el perfil, sin su contenido (lo único del perfil que va a la traza)."""
     return {"habilidades": len(perfil.skills), "experiencias": len(perfil.experiencias),
@@ -87,7 +108,7 @@ class Conversacion:
                    output_tokens: int = 0, **datos: Any) -> str:
         """Traza una operación fuera del agente y guarda su costo (se suma al de la conversación).
 
-        El `op_id` hace de `run_id` en la traza: así "Borrar esta conversación" y "Borrar todo" se
+        El `op_id` hace de `run_id` en la traza: así "Borrar conversación" (menú ⋮) y "Borrar todo" se
         llevan también estos eventos. `datos` son solo conteos y resultados, nunca contenido.
         """
         settings = self.agente.settings
@@ -328,7 +349,13 @@ class Conversacion:
             if evento["event"] == "observation" and payload.get("tool") == "buscar_vacantes":
                 descartadas = payload.get("metadata", {}).get("descartadas", [])
         if evaluadas or descartadas:
-            self._mensaje_de_vacantes(evaluadas, descartadas, run_id=respuesta.run_id, reutilizadas=reutilizadas)
+            de_esta_busqueda = pendientes_de_la_busqueda(eventos)
+            # Sin búsqueda en este pedido ("evaluá las que faltan"): siguen valiendo las de la anterior,
+            # menos las que se acaban de evaluar.
+            pendientes = (self.agente.sin_evaluar(de_esta_busqueda) if de_esta_busqueda is not None
+                          else self.agente.pendientes_de_la_conversacion(self.conv_id))
+            self._mensaje_de_vacantes(evaluadas, descartadas, run_id=respuesta.run_id, reutilizadas=reutilizadas,
+                                      pendientes=pendientes, hubo_busqueda=de_esta_busqueda is not None)
 
         if any(e["event"] == "cv_saved" for e in eventos):
             vacante_id = next(e["payload"]["vacante_id"] for e in eventos if e["event"] == "cv_saved")
@@ -355,7 +382,8 @@ class Conversacion:
                         run_id=respuesta.run_id, tipo="cv", datos=datos)
 
     def _mensaje_de_vacantes(self, ids: list[str], descartadas: list[dict], *, run_id: str | None = None,
-                             encabezado: str | None = None, reutilizadas: set[str] | None = None) -> None:
+                             encabezado: str | None = None, reutilizadas: set[str] | None = None,
+                             pendientes: list[str] | None = None, hubo_busqueda: bool = True) -> None:
         orden = {"avanzar": 0, "revisar": 1, "descartar": 2}
         resultados = [r for r in (self.repo.ultima_evaluacion(self.user_id, vid) for vid in ids) if r]
         resultados.sort(key=lambda r: (orden[r.recomendacion], -(r.evaluacion.fit if r.evaluacion else 0)))
@@ -369,9 +397,17 @@ class Conversacion:
         conocidas = ((" 1 ya la habías visto y no cambió: no la volví a evaluar." if len(reutilizadas) == 1 else
                       f" {len(reutilizadas)} ya las habías visto y no cambiaron: no las volví a evaluar.")
                      if reutilizadas else "")
-        titulo = encabezado or (f"Encontré {_cantidad(len(resultados), 'vacante', 'vacantes')} "
+        # Las que la búsqueda trajo pero no se evaluaron (se evalúan de a 10). Quedan guardadas en el
+        # mensaje: el próximo pedido las ve en su contexto y "evaluá las que faltan" evalúa esas.
+        faltan = f" Quedan {_cantidad(len(pendientes), 'vacante', 'vacantes')} por evaluar." if pendientes else ""
+        verbo = "Encontré" if hubo_busqueda else "Evalué"
+        mas = "" if hubo_busqueda else " más"
+        titulo = encabezado or (f"{verbo} {_cantidad(len(resultados), 'vacante', 'vacantes')}{mas} "
                                 f"({_cantidad(recomendadas, 'recomendada', 'recomendadas')}).{conocidas}")
-        texto = titulo + (" " + "; ".join(lineas) + "." if lineas else "")
-        self._decir(texto, run_id=run_id, tipo="vacantes",
-                    datos={"encabezado": titulo, "ids": [r.vacante_id for r in resultados], "descartadas": descartadas,
-                           "reutilizadas": sorted(reutilizadas)})
+        # El aviso de las pendientes va al final (la pantalla lo muestra debajo de las tarjetas).
+        texto = titulo + (" " + "; ".join(lineas) + "." if lineas else "") + faltan
+        datos = {"encabezado": titulo, "ids": [r.vacante_id for r in resultados], "descartadas": descartadas,
+                 "reutilizadas": sorted(reutilizadas)}
+        if pendientes is not None:  # una vacante pegada a mano no toca las pendientes de la última búsqueda
+            datos["pendientes"] = list(pendientes)
+        self._decir(texto, run_id=run_id, tipo="vacantes", datos=datos)

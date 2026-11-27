@@ -247,3 +247,22 @@ def test_segunda_busqueda_prioriza_las_no_evaluadas(tmp_path):
     segunda = _ejecutar(tmp_path, [FuenteFija(_doce_vacantes())], repo=repo)
     assert segunda.metadata["vacante_ids"][:2] == primera.metadata["pendientes_ids"]
     assert len(segunda.metadata["pendientes_ids"]) == 2
+
+
+# Las siglas cortas del pedido (AI, ML, UX…) cuentan para el orden: "ai engineer" no puede quedar
+# reducido a "engineer" y dejar que el perfil (Java) decida qué se evalúa primero.
+def test_las_siglas_cortas_cuentan_para_el_orden():
+    from scout.schemas import Vacante
+    from scout.tools.buscar_vacantes import _tokens, palabras_de_la_consulta, puntaje_de_relevancia
+
+    assert "ai" in _tokens("Senior Engineer, Data & AI Tools") and "ml" in _tokens("ML Engineer")
+    assert {"ai", "engineer"} <= palabras_de_la_consulta("ia engineer", "ai engineer")
+    assert "de" not in _tokens("analista de datos")  # las palabras cortas comunes se siguen ignorando
+
+    consulta = palabras_de_la_consulta("ia engineer", "ai engineer")
+    perfil = {"java", "typescript", "sql"}
+    ia = Vacante(id="h:1", fuente="himalayas", titulo="AI Engineer", empresa="X", descripcion="Modelos y agentes.")
+    java = Vacante(id="h:2", fuente="himalayas", titulo="Full-Stack Engineer (Java + TypeScript)", empresa="Y",
+                   descripcion="Backend y frontend.")
+    assert puntaje_de_relevancia(ia, palabras_perfil=perfil, palabras_consulta=consulta) > \
+        puntaje_de_relevancia(java, palabras_perfil=perfil, palabras_consulta=consulta)

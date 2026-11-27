@@ -1,7 +1,7 @@
 """Contrato de tools, policy y registry del agente.
 
-La regla central: *"el modelo propone; la
-aplicación valida, autoriza y ejecuta"*. Toda llamada pasa por el `ToolRegistry` en este
+La regla central: el modelo solo propone qué tool usar; el que valida, autoriza y ejecuta
+es el código. Toda llamada pasa por el `ToolRegistry` en este
 orden: **¿existe? → ¿está disponible? → ¿argumentos válidos? → ¿autorizada? → ejecutar**.
 Disponibilidad no es autorización: la policy filtra qué ve el modelo y,
 además, revisa cada llamada concreta.

@@ -24,14 +24,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from cliente_api import ApiCaidaError, ApiError, ClienteScout  # noqa: E402
 import formato  # noqa: E402
-from estilo import CSS  # noqa: E402
+from estilo import CSS, LOGO  # noqa: E402
 from panel import Panel  # noqa: E402
 
 ACTOR = "usuario"  # quién decide en esta pantalla (en el chat no se marca como "desde la API")
-MODALIDADES = {"remoto": "Remoto", "hibrido": "Híbrido", "presencial": "Presencial"}
+MODALIDADES = formato.MODALIDADES
 SENIORITIES = ["", "trainee", "junior", "semi_senior", "senior", "lead"]
-ICONO = {"avanzar": "✅", "revisar": "⚠️", "descartar": "⛔"}
-ICONO_STATUS = {"FALTA_INFO": "❓", "NO_EVALUABLE": "🚫", "ERROR": "❌"}
+# Avatares del chat (íconos de Material, en lugar de los de fábrica).
+AVATAR = {"assistant": ":material/explore:", "user": ":material/person:"}
 
 st.set_page_config(page_title="Scout", page_icon="🧭", layout="wide")
 
@@ -165,13 +165,15 @@ modo = listo["modo"]
 # lo que casi no se toca y lo irreversible: borrar todo). Se completa más abajo, cuando ya se sabe
 # qué conversación está abierta.
 _MODOS = {
-    "real": "🟢 Modo real · Gemini + Get on Board y Himalayas",
-    "real_con_vacantes_de_ejemplo": "🟡 Gemini real con vacantes de ejemplo (SCOUT_OFFLINE=1)",
+    "real": ("real", "Modo real · Gemini + Get on Board y Himalayas"),
+    "real_con_vacantes_de_ejemplo": ("mixto", "Gemini real con vacantes de ejemplo (SCOUT_OFFLINE=1)"),
 }
 with st.sidebar:
-    st.title("🧭 Scout")
-    st.caption("Busca, evalúa y adapta tu CV; **nunca se postula por vos**.")
-    st.caption(_MODOS.get(modo, "🧪 Modo demo · vacantes ficticias y modelo simulado (sin API key)"))
+    clase_modo, texto_modo = _MODOS.get(modo, ("demo", "Modo demo · vacantes ficticias y modelo simulado (sin API key)"))
+    st.markdown(f'<div class="sc-marca">{LOGO}<span class="nombre">Scout</span></div>'
+                '<div class="sc-bajada">Busca, evalúa y adapta tu CV; <b>nunca se postula por vos</b>.</div>'
+                f'<span class="sc-modo {clase_modo}"><span class="punto"></span>{texto_modo}</span>',
+                unsafe_allow_html=True)
 
 
 # ---------------------------------------------------------------------------
@@ -282,38 +284,23 @@ def mensaje_perfil(mensaje: dict, vigente: bool) -> None:
 
 def tarjeta_vacante(vacante: dict, resultado: dict, clave: str, ya_vista: bool = False) -> None:
     ev = resultado.get("evaluacion")
-    icono = ICONO_STATUS.get(resultado["status"], ICONO[resultado["recomendacion"]])
-    sueldo = (f"{formato.numero(vacante.get('sueldo_min'))}–{formato.numero(vacante.get('sueldo_max'))} "
-              f"{vacante.get('moneda') or ''}".strip()
-              if (vacante.get("sueldo_min") or vacante.get("sueldo_max")) else "sueldo no informado")
-    link = f" · [ver en {vacante['fuente']}]({vacante['url']})" if vacante.get("url") else ""
     with st.container(border=True):
         c1, c2 = st.columns([5, 2])
-        c1.markdown(f"{icono} **{ev['fit'] if ev else '–'}%** · **{vacante['titulo']}** · {vacante['empresa']}"
-                    + (" · ♻️ *ya la habías visto*" if ya_vista else "") + "  \n"
-                    f"{MODALIDADES.get(vacante.get('modalidad'), 'modalidad no informada')} · {sueldo}{link}")
-        for restriccion in resultado.get("restricciones_violadas", []):
-            c1.caption(f"└ No cumple: {restriccion}")
-        for dato in resultado.get("falta_info", []):
-            c1.caption(f"└ Falta info: {dato}")
+        c1.markdown(formato.encabezado_tarjeta(vacante, resultado, ya_vista), unsafe_allow_html=True)
         if not resultado.get("restricciones_violadas") and c2.button("Adaptar CV", key=f"adaptar-{clave}"):
             _hacer_en_vivo(f"/conversaciones/{conv_id}/adaptaciones/stream", {"vacante_id": vacante["id"]},
                            f"Adaptar el CV para {vacante['titulo']}")
         with st.expander("Detalle y feedback"):
             if ev:
-                st.write(ev["justificacion"])
-                if ev.get("fortalezas"):
-                    st.write("**Fortalezas:** " + " · ".join(f["texto"] for f in ev["fortalezas"]))
-                if ev.get("gaps"):
-                    st.write("**Gaps:** " + " · ".join(g["texto"] for g in ev["gaps"]))
+                st.markdown(formato.detalle_evaluacion(ev), unsafe_allow_html=True)
             for aviso in resultado.get("advertencias", []):
                 st.caption(f"Aviso: {aviso}")
             if resultado.get("error"):
                 st.error(resultado["error"])
-            # Enter solo guarda el texto: el feedback se manda con 👍 o 👎.
-            motivo = st.text_input("Motivo (opcional) · después tocá 👍 o 👎", key=f"motivo-{clave}",
-                                   placeholder="ej.: es presencial")
-            f1, f2 = st.columns(2)
+            # Enter solo guarda el texto: el feedback se manda con 👍 o 👎 (lo dice el ejemplo del campo).
+            m, f1, f2 = st.columns([5, 2, 2.4], vertical_alignment="bottom", gap="small")
+            motivo = m.text_input("Motivo (opcional)", key=f"motivo-{clave}",
+                                  placeholder="ej.: es presencial · después tocá 👍 o 👎")
             for columna, interes, etiqueta in ((f1, True, "👍 Me interesa"), (f2, False, "👎 No me interesa")):
                 if columna.button(etiqueta, key=f"{'si' if interes else 'no'}-{clave}"):
                     _hacer(api.post, f"/conversaciones/{conv_id}/feedback",
@@ -332,33 +319,50 @@ def mensaje_vacantes(mensaje: dict, tarjetas: dict) -> None:
         with st.expander(f"▸ {len(datos['descartadas'])} descartadas (ver por qué)"):
             for d in datos["descartadas"]:
                 st.write(f"- **{d['titulo']}**: {d['motivo']}")
+    if datos.get("pendientes"):
+        cantidad = len(datos["pendientes"])
+        st.markdown(f'<div class="sc-pendientes">Quedan <b>{cantidad} {"vacante" if cantidad == 1 else "vacantes"}</b> '
+                    "por evaluar.</div>", unsafe_allow_html=True)
+
+
+ETIQUETA_PAUSA = '<span class="sc-pausa-etiqueta">⏸ Esperando tu decisión</span>'
 
 
 def mensaje_propuesta(mensaje: dict) -> None:
-    st.markdown(mensaje["content"])
     pausa = mensaje["activo"]
     if pausa is None:
+        st.markdown(mensaje["content"])
         return
-    if pausa.get("error"):
-        st.error(pausa["error"])
-    st.caption(pausa["motivo"])
-    if (pausa.get("vacante") or {}).get("url"):
-        st.markdown(f"[Ver la vacante]({pausa['vacante']['url']})")
     clave, run_id = f"{mensaje['id']}", mensaje["datos"]["run_id"]
-    comentario = st.text_input("Comentario (si rechazás)", key=f"com-{clave}")
-    b1, b2 = st.columns(2)
-    if b1.button("✅ Sí, adaptalo", key=f"ok-{clave}", type="primary"):
-        _decidir(run_id, pausa, "approve")
-    if b2.button("✖️ No", key=f"no-{clave}"):
-        _decidir(run_id, pausa, "reject", comment=comentario)
+    with st.container(border=True, key=f"sc_pausa_prop_{clave}"):
+        st.markdown(ETIQUETA_PAUSA, unsafe_allow_html=True)
+        st.markdown(mensaje["content"])
+        if pausa.get("error"):
+            st.error(pausa["error"])
+        st.caption(pausa["motivo"])
+        if (pausa.get("vacante") or {}).get("url"):
+            st.markdown(f"[Ver la vacante]({pausa['vacante']['url']})")
+        comentario = st.text_input("Comentario (si rechazás)", key=f"com-{clave}")
+        b1, b2 = st.columns(2)
+        if b1.button("✅ Sí, adaptalo", key=f"ok-{clave}", type="primary"):
+            _decidir(run_id, pausa, "approve")
+        if b2.button("✖️ No", key=f"no-{clave}"):
+            _decidir(run_id, pausa, "reject", comment=comentario)
 
 
 def mensaje_cv(mensaje: dict) -> None:
-    st.markdown(mensaje["content"])
     pausa = mensaje["activo"]
     if pausa is None:
+        st.markdown(mensaje["content"])
         st.caption("(versión ya revisada)")
         return
+    with st.container(border=True, key=f"sc_pausa_cv_{mensaje['id']}"):
+        st.markdown(ETIQUETA_PAUSA, unsafe_allow_html=True)
+        st.markdown(mensaje["content"])
+        _revision_cv(mensaje, pausa)
+
+
+def _revision_cv(mensaje: dict, pausa: dict) -> None:
     run_id, clave = mensaje["datos"]["run_id"], f"{mensaje['id']}"
     contenido = pausa["args"]["contenido"]
     if pausa.get("error"):
@@ -384,7 +388,7 @@ def mensaje_cv(mensaje: dict) -> None:
             st.rerun()
         return
 
-    with st.container(border=True):
+    with st.container(border=True, key=f"sc_cv_vista_{clave}"):
         st.markdown(contenido)
     b1, b2, b3 = st.columns(3)
     if b1.button("✅ Aceptar", key=f"acc-{clave}", type="primary"):
@@ -437,7 +441,7 @@ def mostrar_mensajes() -> None:
     ultima_de_run = {m["run_id"]: m["id"] for m in mensajes if m["role"] == "assistant" and m.get("run_id")}
 
     if perfil is None and ultimo_borrador is None:
-        with st.chat_message("assistant"):
+        with st.chat_message("assistant", avatar=AVATAR["assistant"]):
             st.markdown("¡Hola! Soy Scout: busco vacantes, las evalúo contra tu perfil y te adapto el CV. "
                         "**Nunca me postulo por vos.**\n\nPara empezar, **adjuntá tu CV** (PDF o DOCX) con el 📎 "
                         "de abajo. Antes de mandarlo a Gemini oculto tus datos personales (DNI, teléfono, "
@@ -445,13 +449,14 @@ def mostrar_mensajes() -> None:
             if modo == "demo" and st.button("Usar el perfil de ejemplo (demo)"):
                 _hacer(api.post, f"/conversaciones/{conv_id}/perfil/demo")
     elif not mensajes:
-        with st.chat_message("assistant"):
+        with st.chat_message("assistant", avatar=AVATAR["assistant"]):
             nombre = (perfil.get("nombre") or "").split()
             st.markdown(f"¡Hola{', ' + nombre[0] if nombre else ''}! Contame qué buscás: "
                         "*buscame algo de atención al cliente remoto*, *¿hay vacantes de backend?*…")
 
     for mensaje in mensajes:
-        with st.chat_message("user" if mensaje["role"] == "user" else "assistant"):
+        rol = "user" if mensaje["role"] == "user" else "assistant"
+        with st.chat_message(rol, avatar=AVATAR[rol]):
             tipo = mensaje["tipo"]
             if tipo == "perfil_borrador":
                 mensaje_perfil(mensaje, vigente=mensaje["id"] == ultimo_borrador)
@@ -507,30 +512,28 @@ with st.sidebar:
     if st.button("➕ Nueva conversación", width="stretch"):
         st.session_state["conv_id"] = api.post("/conversaciones")["conv_id"]
         st.rerun()
-    st.caption("Conversaciones · tu perfil y tus CVs se comparten entre todas")
     for c in conversaciones:
         etiqueta = ("⏸ " if c["pendientes"] else "💬 ") + (c["titulo"] or "Conversación nueva")
-        costo = f'{formato.tokens(c["tokens"])} tokens · {formato.usd(c["costo_usd"])}'
         if c["conv_id"] == conv_id:
             st.markdown(f"**▸ {etiqueta}**")
-            st.markdown(f'<div class="sc-costo">{costo}</div>', unsafe_allow_html=True)
-        elif st.button(etiqueta, key=f"conv-{c['conv_id']}", width="stretch", help=costo):
+            continue
+        # Las otras conversaciones: el nombre para abrirla y el menú ⋮ para borrarla (abrir el menú
+        # y tocar "Borrar conversación": dos clics). La abierta no se borra mientras la estás usando.
+        col_nombre, col_menu = st.columns([6, 1], vertical_alignment="center", gap="small")
+        if col_nombre.button(etiqueta, key=f"conv-{c['conv_id']}", width="stretch"):
             st.session_state["conv_id"] = c["conv_id"]
             st.session_state.pop("editando", None)
             st.rerun()
-    # Siempre se puede borrar, aunque sea la única: si no queda ninguna, se abre una nueva vacía.
-    if st.checkbox("Borrar esta conversación", key="borrar_conv") and st.button("🗑️ Confirmar borrado"):
-        api.delete(f"/conversaciones/{conv_id}")
-        for clave in ("conv_id", "borrar_conv", "editando"):
-            st.session_state.pop(clave, None)
-        st.rerun()
+        with col_menu.popover("⋮", help="Opciones de la conversación"):
+            if st.button("🗑️ Borrar conversación", key=f"borrar-{c['conv_id']}"):
+                api.delete(f"/conversaciones/{c['conv_id']}")
+                st.rerun()
 
     if perfil is not None:
         st.divider()
         st.markdown(f"**👤 {perfil.get('nombre') or 'Tu perfil'}**")
         if st.button("Ver o editar mi perfil", width="stretch"):
             _hacer(api.post, f"/conversaciones/{conv_id}/perfil/edicion")
-        st.caption("Para actualizar tu CV, adjuntalo en el chat con el 📎.")
         finales = api.get("/cvs")
         with st.expander(f"📄 Mis CVs ({len(finales)})"):
             for cv in finales:
@@ -549,8 +552,8 @@ with st.sidebar:
     ver_panel = st.toggle("Mostrar la actividad del agente", value=True, key="ver_panel",
                           help="El grafo, la traza y los costos de lo que hace Scout, en vivo.")
     with st.expander("Privacidad y datos"):
-        st.write("Tu CV se procesa con Gemini, con DNI, teléfono, email y dirección ocultos. "
-                 "Todo lo demás queda en tu computadora, y el archivo de tu CV no se guarda.")
+        st.caption("Tu CV se procesa con Gemini, con DNI, teléfono, email y dirección ocultos. "
+                   "Todo lo demás queda en tu computadora, y el archivo de tu CV no se guarda.")
         st.caption("**Borrar todo** elimina tu perfil, preferencias, conversaciones, CVs adaptados, el historial "
                    "de cada pedido (checkpoints y traza) y compacta las bases para que no queden restos. "
                    "No se puede deshacer.")
@@ -562,11 +565,11 @@ with st.sidebar:
                 _mostrar_error(exc)
             st.session_state.clear()  # incluida la casilla: no queda "armado" para otro borrado
             st.rerun()
-    st.caption(f"API: `{api.base_url}` · [Swagger]({api.base_url}/docs)")
+        st.caption(f"API: `{api.base_url}` · [Swagger]({api.base_url}/docs)")
 
 if ver_panel:
-    # Dos secciones con su propio scroll (como el panel de actividad de las referencias): si la traza
-    # crece, el chat no se mueve. El alto se ajusta a la pantalla con CSS (estilo.py).
+    # Dos secciones con su propio scroll: si la traza crece, el chat no se mueve. El alto se ajusta
+    # a la pantalla con CSS (estilo.py).
     columna_chat, columna_panel = st.columns([11, 9], gap="large")
     # El panel se dibuja antes que el chat: así ya existe cuando un botón del chat hace trabajar al agente.
     with columna_panel, st.container(height=640, key="sc_col_panel", border=False):

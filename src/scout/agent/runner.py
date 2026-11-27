@@ -29,6 +29,7 @@ from ..context import compact_conversation
 from ..llm import LLMProvider, build_provider
 from ..memory import CandidateMemory
 from ..observability import JsonlTraceStore
+from ..security import delimitar
 from ..skills_loader import SkillLoader
 from ..sources import HimalayasSource, JobSource, crear_fuentes
 from ..sources.detalle import DetalleFetcher, FixtureDetalleFetcher, HttpDetalleFetcher
@@ -173,6 +174,15 @@ class ScoutAgent:
             raise ValueError(f"Pedido desconocido: {run_id}")
         return {"configurable": {"thread_id": thread_id}, "recursion_limit": 200}
 
+    def _texto_pendientes(self, ids: list[str], tope: int = 20) -> str:
+        """Las vacantes por evaluar, como dato para el contexto del agente (títulos externos: delimitados)."""
+        lineas = []
+        for vid in ids[:tope]:
+            vacante = self.repo.obtener_vacante(vid)
+            if vacante is not None:
+                lineas.append(f"- {vid}: {vacante.titulo} · {vacante.empresa}")
+        return delimitar("vacantes_por_evaluar", "\n".join(lineas)) if lineas else ""
+
     def _nuevo_run(self, objetivo: str, conversacion_id: str | None) -> tuple[str, str]:
         run_id, thread_id = "run-" + uuid.uuid4().hex[:12], "thr-" + uuid.uuid4().hex[:12]
         self.repo.registrar_run(self.user_id, run_id, objetivo, thread_id=thread_id, conv_id=conversacion_id)
@@ -216,6 +226,26 @@ class ScoutAgent:
             run_id=run_id, estado="terminado", respuesta=output.get("answer"), stop_reason=output.get("stop_reason")
         )
 
+    def sin_evaluar(self, ids: list[str]) -> list[str]:
+        """De esos ids, los que todavía no tienen evaluación (o la última falló), en el mismo orden."""
+        def pendiente(vid: str) -> bool:
+            previa = self.repo.ultima_evaluacion(self.user_id, vid)
+            return previa is None or previa.status == "ERROR"
+        return [vid for vid in ids if pendiente(vid)]
+
+    def pendientes_de_la_conversacion(self, conversacion_id: str | None) -> list[str]:
+        """Vacantes de la última búsqueda de la conversación que quedaron por evaluar.
+
+        Salen del último mensaje de vacantes del chat (que guarda cuáles quedaron afuera del lote
+        de 10) y se descuentan las que ya se evaluaron después. Así "evaluá las que faltan"
+        evalúa exactamente esas, sin volver a buscar.
+        """
+        for mensaje in reversed(self.repo.historial(self.user_id, conv_id=conversacion_id, limite=200)):
+            datos = mensaje.get("datos") or {}
+            if mensaje.get("tipo") == "vacantes" and "pendientes" in datos:
+                return self.sin_evaluar(list(datos["pendientes"]))
+        return []
+
     def historial(self, *, conversacion_id: str | None = None, limite: int = 50) -> list[dict]:
         """Historial del chat guardado (de una conversación, si se indica)."""
         return self.repo.historial(self.user_id, conv_id=conversacion_id, limite=limite)
@@ -245,6 +275,7 @@ class ScoutAgent:
         conversacion = {
             "resumen": compacto["summary"],
             "reciente": "\n".join(f"- {m.get('role')}: {m.get('content')}" for m in compacto["recent"]),
+            "pendientes": self._texto_pendientes(self.pendientes_de_la_conversacion(conversacion_id)),
         }
         output = self._correr(
             {"run_id": run_id, "thread_id": thread_id, "conversacion_id": conversacion_id, "objetivo": objetivo,

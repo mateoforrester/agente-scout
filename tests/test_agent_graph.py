@@ -198,7 +198,7 @@ def test_historial_del_chat_llega_al_agente(tmp_path):
     assert "Andes Labs" in recientes  # la ventana reciente queda intacta
 
 
-# Límite de pasos: un agente no es un while True.
+# Límite de pasos: el loop del agente siempre termina.
 def test_limite_de_pasos(tmp_path):
     buscar = AgentDecision(action="tool", tool_name="buscar_vacantes", arguments={"consulta": "python"})
     agente, _ = _agente(tmp_path, pasos=[buscar] * 10, scout_max_steps=3)

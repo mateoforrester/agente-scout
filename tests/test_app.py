@@ -269,12 +269,14 @@ def test_barra_lateral(app):
     _boton(app, "Ver o editar mi perfil").click().run()
     assert not app.exception and app.get("form")
 
-    # Con una sola conversación también se puede borrar: se abre una nueva vacía.
+    # La conversación abierta no tiene menú para borrarse; las otras sí (⋮ → "Borrar conversación").
     app.chat_input[0].set_value("buscame algo de atención al cliente").run()
-    app.checkbox(key="borrar_conv").check().run()
-    _boton(app, "🗑️ Confirmar borrado").click().run()
-    assert not app.exception and "¿Te adapto el CV" not in _textos(app)
-    assert app.checkbox(key="borrar_conv").value is False
+    assert not [b for b in app.button if b.label == "🗑️ Borrar conversación"]
+    _boton(app, "➕ Nueva conversación").click().run()
+    vieja = [b.label for b in app.button if "atención al cliente" in b.label]
+    assert vieja  # la de la búsqueda quedó como otra conversación, con su menú
+    _boton(app, "🗑️ Borrar conversación").click().run()
+    assert not app.exception and not [b for b in app.button if b.label in vieja]
 
     app.checkbox(key="confirmar_borrar_todo").check().run()
     _boton(app, "Borrar todo").click().run()

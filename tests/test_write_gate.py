@@ -1,4 +1,4 @@
-"""Write Gate medido por separado ("medir Write Gate y Retrieve Gate por separado").
+"""Write Gate: qué no puede llegar a la memoria durable, probado aparte de la lectura.
 
 Cada caso es un candidato que **no** tiene que llegar a la memoria durable, con el motivo que
 explica el rechazo. El último es el que sí pasa.
