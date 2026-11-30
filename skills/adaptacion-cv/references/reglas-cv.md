@@ -1,4 +1,4 @@
-# Reglas para adaptar un CV (v2.1.0)
+# Reglas para adaptar un CV (v2.2.0)
 
 ## Lo que sí
 

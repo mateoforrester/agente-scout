@@ -56,7 +56,7 @@ from ..tools import ExecutionContext, ToolCall, ToolPolicy, ToolRegistry
 from ..tools.analizar_vacante import FUENTES_SIN_DETALLE
 from ..memory.vacancy_repo import VacancyRepo
 from ..observability import costo_usd
-from .contexto import armar_contexto_agente, resumen_para_traza
+from .contexto import armar_contexto_agente, resumen_para_traza, vacantes_nombradas
 from .deciders import Decider, VistaDecider
 from .progreso import emitir, emitir_evento, mensaje_de_tool, motivo_skill
 
@@ -336,16 +336,28 @@ def build_graph(deps: AgentDeps, checkpointer):
             ],
         }
 
-    def vacantes_recientes() -> tuple[str, bool]:
+    def linea_de_vacante(v, r) -> str:
+        return (f"- {v.id}: {v.titulo} · {v.empresa} — {r.status}, fit "
+                f"{r.evaluacion.fit if r.evaluacion else '-'}, {r.recomendacion}")
+
+    def vacantes_recientes() -> tuple[str, list]:
         """Lista compacta de vacantes ya evaluadas, como dato no confiable (títulos externos)."""
         huella = huella_candidato(deps.memory.cargar_perfil(), deps.memory.cargar_preferencias())
         recientes = deps.repo.evaluaciones_recientes(deps.user_id, n=10, candidato_hash=huella)
-        lineas = [
-            f"- {v.id}: {v.titulo} · {v.empresa} — {r.status}, fit "
-            f"{r.evaluacion.fit if r.evaluacion else '-'}, {r.recomendacion}"
-            for v, r in recientes
-        ]
-        return (delimitar("vacantes_evaluadas", "\n".join(lineas)) if lineas else ""), bool(lineas)
+        lineas = [linea_de_vacante(v, r) for v, r in recientes]
+        return (delimitar("vacantes_evaluadas", "\n".join(lineas)) if lineas else ""), recientes
+
+    def vacante_nombrada(objetivo: str, recientes: list) -> str:
+        """Si el pedido de adaptar el CV nombra vacantes ya evaluadas, cuáles son (lo resuelve el código)."""
+        evaluaciones = {v.id: r for v, r in recientes}
+        nombradas = vacantes_nombradas(objetivo, [v for v, _ in recientes])
+        if not nombradas:
+            return ""
+        lineas = "\n".join(linea_de_vacante(v, evaluaciones[v.id]) for v in nombradas)
+        aviso = ("El usuario se refiere a esta vacante, que ya está evaluada: usá su id."
+                 if len(nombradas) == 1 else
+                 "Coinciden varias vacantes ya evaluadas con lo que nombró el usuario: preguntale cuál.")
+        return aviso + "\n" + delimitar("vacante_nombrada", lineas)
 
     def ejecutar_efecto(state: ScoutState, accion: ProposedAction, tool: str, args: dict, estado_cv: str) -> dict:
         """Ejecuta un efecto aprobado pasando por el registro de acciones (idempotencia).
@@ -492,7 +504,10 @@ def build_graph(deps: AgentDeps, checkpointer):
         trace(state, "skill_selected", skill=skill["name"], version=skill["version"],
               reason=eleccion["reason"], candidates=eleccion["candidates"])
         trazar_eventos_skill(state)
-        recientes, hay_evaluadas = vacantes_recientes()
+        recientes, evaluadas_recientes = vacantes_recientes()
+        hay_evaluadas = bool(evaluadas_recientes)
+        # Para adaptar el CV, la vacante que nombra el usuario la encuentra el código, no el modelo.
+        nombrada = vacante_nombrada(state["objetivo"], evaluadas_recientes) if skill["name"] == "adaptacion-cv" else ""
 
         conversacion = state.get("conversacion") or {}
         secciones = {
@@ -504,6 +519,7 @@ def build_graph(deps: AgentDeps, checkpointer):
                 "experiencias": [f"{e.rol} en {e.empresa}" for e in perfil.experiencias],
             }, ensure_ascii=False),
             "preferencias": prefs.model_dump_json() if prefs else "",
+            "vacante_nombrada": nombrada,
             "vacantes_evaluadas": recientes,
             "vacantes_pendientes": conversacion.get("pendientes", ""),
             "conversacion_resumen": conversacion.get("resumen", ""),

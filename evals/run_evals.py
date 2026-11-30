@@ -366,6 +366,16 @@ def _escenario_feedback(caso, perfil, prefs, carpeta: Path, vivo: bool) -> dict:
 # Reporte
 # ---------------------------------------------------------------------------
 
+def hay_cambios_en_el_codigo(status_porcelain: str) -> bool:
+    """Si `git status --porcelain` muestra cambios fuera de los resultados del examen.
+
+    Cada línea es "XY ruta" (dos letras de estado y un espacio): la ruta empieza en la posición 3.
+    La salida no se recorta, porque la primera letra de estado puede ser un espacio.
+    """
+    rutas = [linea[3:] for linea in status_porcelain.splitlines() if len(linea) > 3]
+    return any(not ruta.startswith("evals/resultados/") for ruta in rutas)
+
+
 def procedencia(vivo: bool) -> dict:
     """Con qué se corrió el examen: versión del código, modelo, skills y prompt del evaluador.
 
@@ -373,17 +383,15 @@ def procedencia(vivo: bool) -> dict:
     """
     def git(*args: str) -> str:
         try:
-            return subprocess.run(["git", *args], cwd=RAIZ, capture_output=True, text=True, timeout=10).stdout.strip()
+            return subprocess.run(["git", *args], cwd=RAIZ, capture_output=True, text=True, timeout=10).stdout
         except (OSError, subprocess.SubprocessError):
             return ""
 
     with tempfile.TemporaryDirectory() as carpeta:
         settings = _settings(Path(carpeta), vivo)
-    cambios = [linea for linea in git("status", "--porcelain").splitlines()
-               if not linea[3:].startswith("evals/resultados/")]
     return {
-        "commit": git("rev-parse", "--short", "HEAD") or "desconocido",
-        "cambios_sin_commitear": bool(cambios),
+        "commit": git("rev-parse", "--short", "HEAD").strip() or "desconocido",
+        "cambios_sin_commitear": hay_cambios_en_el_codigo(git("status", "--porcelain")),
         "modelo": settings.default_model if vivo else "simulado (modo demo)",
         "skills": {s["name"]: s["version"] for s in SKILLS.list_summaries()},
         "prompt_evaluar_fit": PROMPT_VERSION,

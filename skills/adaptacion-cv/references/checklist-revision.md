@@ -1,4 +1,4 @@
-# Checklist de revisión del CV adaptado (v2.1.0)
+# Checklist de revisión del CV adaptado (v2.2.0)
 
 Este recurso lo usa la tool `adaptar_cv` en su llamada revisora.
 

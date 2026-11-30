@@ -105,3 +105,24 @@ def test_inspeccion_legible(tmp_path):
     memoria = inspeccion.memoria_legible(agente.memory)
     perfil = next(f for f in memoria if f["clave"] == "perfil")
     assert "[oculto]" in perfil["valor"] and "example.com" not in perfil["valor"]
+
+
+# "Adaptame el CV para la de Puerto Sur" en otra conversación: la vacante ya evaluada la encuentra
+# el código y llega identificada al contexto del agente (no depende de que el modelo la lea bien).
+def test_la_vacante_nombrada_llega_identificada_en_otra_conversacion(tmp_path):
+    busqueda = _agente(tmp_path)
+    Conversacion(busqueda, busqueda.repo.crear_conversacion("u1", "a")).pedir("buscame algo de atención al cliente")
+    puerto_sur = [v for v, _ in busqueda.repo.evaluaciones_recientes("u1", n=10) if "Puerto Sur" in v.empresa]
+    busqueda.close()
+    assert puerto_sur, "el modo demo tiene que haber evaluado la vacante de Puerto Sur"
+
+    vistas = []
+    decider = ScriptedDecider([lambda vista: (vistas.append(vista),
+                                              AgentDecision(action="final", final_answer="Listo."))[1]])
+    adaptar = _agente(tmp_path, decider)
+    Conversacion(adaptar, adaptar.repo.crear_conversacion("u1", "b")).pedir("adaptame el CV para la de Puerto Sur")
+    adaptar.close()
+    contexto = vistas[0].contexto
+    assert "Vacante que nombró el usuario" in contexto
+    seccion = contexto.split("## Vacante que nombró el usuario")[1].split("## ")[0]
+    assert puerto_sur[0].id in seccion and "El usuario se refiere a esta vacante" in seccion

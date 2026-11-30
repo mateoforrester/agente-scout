@@ -112,3 +112,13 @@ def test_reporte_con_procedencia_cobertura_y_p95():
     tabla = runner._tabla_md(reporte)
     assert "Probado con:" in tabla and "Cobertura:" in tabla and "Selección de tools:" in tabla
     assert "| Segundos por caso (p95) |" in tabla
+
+
+# Cambios sin commitear: solo cuentan los que están fuera de los resultados del examen, aunque la
+# primera línea empiece con un espacio (archivo modificado y no agregado).
+def test_cambios_en_el_codigo_ignora_los_resultados():
+    runner = _runner()
+    solo_resultados = " M evals/resultados/ULTIMO.md\n?? evals/resultados/20261130_1928_vivo.json\n"
+    assert runner.hay_cambios_en_el_codigo(solo_resultados) is False
+    assert runner.hay_cambios_en_el_codigo(" M src/scout/chat.py\n M evals/resultados/ULTIMO.md\n") is True
+    assert runner.hay_cambios_en_el_codigo("") is False

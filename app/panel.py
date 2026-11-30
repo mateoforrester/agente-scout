@@ -28,9 +28,9 @@ _MAX_LINEAS_EN_VIVO = 14
 
 
 def _linea_traza(instante: str | None, actor: str, detalle: str, nivel: str = "info") -> str:
-    clase = nivel if nivel in ("ok", "error", "pausa") else ""
+    estilo = nivel if nivel in ("ok", "error", "pausa") else ""
     return (f'<div class="linea"><span class="hora">{escape(formato.hora(instante))}</span>'
-            f'<span class="actor">{escape(actor)}</span><span class="{clase}">{escape(detalle)}</span></div>')
+            f'<span class="actor">{escape(actor)}</span><span class="{estilo}">{escape(detalle)}</span></div>')
 
 
 class Panel:

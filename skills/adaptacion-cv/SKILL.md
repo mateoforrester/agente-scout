@@ -2,7 +2,7 @@
 name: adaptacion-cv
 description: Guía el pedido de adaptar el CV del candidato a una vacante puntual. El CV adaptado es un documento nuevo, el original no se modifica, y siempre pasa por la aprobación y revisión del usuario. Usar cuando el pedido es adaptar o mejorar el CV para una vacante; no usar para buscar vacantes.
 metadata:
-  version: "2.1.0"
+  version: "2.2.0"
   activation: "cv|curriculum|curriculo|adaptar|adapta|adaptame|adaptalo|resume"
   negative-signals: "buscame|buscar vacantes|nuevas vacantes"
   tool-hints: "proponer_adaptar_cv|evaluar_fit"
@@ -14,9 +14,11 @@ metadata:
 
 ## Workflow
 
-1. **Identificar la vacante** que el usuario quiere. Usá la conversación previa y la lista de
-   "Vacantes evaluadas recientes" del contexto: el usuario suele nombrarla por título o empresa
-   ("la de atención al cliente", "esa de Andes Labs").
+1. **Identificar la vacante** que el usuario quiere. Si el contexto trae "Vacante que nombró el
+   usuario", es esa: la encontró la aplicación entre las ya evaluadas, usá ese id (si trae varias,
+   preguntale cuál). Si no, usá la conversación previa y la lista de "Vacantes evaluadas
+   recientes": el usuario suele nombrarla por título o empresa ("la de atención al cliente",
+   "esa de Andes Labs").
 2. Si la vacante ya está evaluada, usá `proponer_adaptar_cv` con su id y un motivo corto. Si no
    está evaluada, evaluala primero con `evaluar_fit`.
 3. Si no queda claro cuál es (ninguna o varias coinciden), no adivines: preguntale al usuario

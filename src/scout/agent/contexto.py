@@ -3,8 +3,8 @@
 Lo que el agente lee para decidir el próximo paso se arma con `ContextBuilder`, con
 presupuesto por sección, en este orden:
 
-    reglas (system prompt) → skill cargada → memoria (perfil, preferencias, vacantes ya
-    evaluadas, vacantes por evaluar de la última búsqueda) → resumen de la conversación →
+    reglas (system prompt) → skill cargada → memoria (perfil, preferencias, la vacante que nombró
+    el usuario, vacantes ya evaluadas, vacantes por evaluar de la última búsqueda) → resumen de la conversación →
     mensajes recientes → pedido actual → observaciones de este pedido
 
 - **Obligatorias**: skill, perfil y pedido. Si no entran, falla: es preferible a mandar un
@@ -20,9 +20,44 @@ Las reglas viven en el system prompt del decider (`SYSTEM_AGENTE`), no en esta f
 
 from __future__ import annotations
 
+import re
 from typing import Any
+import unicodedata
 
 from ..context import ContextBuilder, deduplicate_text_blocks
+
+# Palabras que no distinguen una vacante de otra: no alcanzan para decir que el usuario la nombró.
+_GENERICAS = {
+    "servicios", "service", "services", "group", "grupo", "company", "compania", "tech", "technologies",
+    "tecnologia", "solutions", "soluciones", "consulting", "consultora", "labs", "inc", "llc", "ltd",
+    "srl", "sas", "the", "and", "para", "con", "del", "los", "las", "senior", "junior", "semi", "lead",
+    "remoto", "remote", "hibrido", "hybrid", "presencial",
+}
+
+
+def _palabras(texto: str) -> set[str]:
+    sin_tildes = "".join(c for c in unicodedata.normalize("NFD", texto.casefold()) if unicodedata.category(c) != "Mn")
+    return {p for p in re.findall(r"[a-z0-9]+", sin_tildes) if len(p) >= 3 and p not in _GENERICAS}
+
+
+def vacantes_nombradas(pedido: str, vacantes: list) -> list:
+    """Las vacantes ya evaluadas que el pedido nombra por empresa o por puesto, en el mismo orden.
+
+    "Adaptame el CV para la de Puerto Sur" → la de la empresa Puerto Sur. Encontrar un nombre en
+    una lista lo hace el código, que no se equivoca; así el agente no depende de leerla bien.
+    Coincide por empresa si el pedido trae una palabra distintiva de la empresa, o por puesto si
+    trae dos palabras del título (o la única que tiene, como "Recepcionista").
+    """
+    palabras_pedido = _palabras(pedido)
+    nombradas = []
+    for vacante in vacantes:
+        empresa = _palabras(vacante.empresa or "")
+        titulo = _palabras(vacante.titulo or "")
+        por_empresa = bool(empresa & palabras_pedido)
+        por_puesto = bool(titulo) and len(titulo & palabras_pedido) >= min(2, len(titulo))
+        if por_empresa or por_puesto:
+            nombradas.append(vacante)
+    return nombradas
 
 PRESUPUESTO_TOKENS = 6000
 RESERVA_SALIDA_TOKENS = 1000
@@ -73,7 +108,8 @@ def armar_contexto_agente(
 
     Args:
         secciones: Lo fijo del pedido, calculado en `preparar`: `skill_titulo`, `skill`,
-            `perfil`, `preferencias`, `vacantes_evaluadas`, `vacantes_pendientes`, `conversacion_resumen`,
+            `perfil`, `preferencias`, `vacante_nombrada`, `vacantes_evaluadas`, `vacantes_pendientes`,
+            `conversacion_resumen`,
             `conversacion_reciente` (las opcionales pueden faltar o venir vacías).
         objetivo: Pedido actual del usuario.
         observaciones: Lo que pasó en este pedido (resultados de tools y decisiones).
@@ -92,6 +128,7 @@ def armar_contexto_agente(
     builder.add(secciones.get("skill_titulo", "Skill"), secciones["skill"], priority=10, required=True, max_tokens=1500)
     builder.add("Perfil", secciones["perfil"], priority=10, required=True, max_tokens=800)
     opcional("Preferencias", "preferencias", 9, 600)
+    opcional("Vacante que nombró el usuario", "vacante_nombrada", 9, 300)
     opcional("Vacantes evaluadas recientes", "vacantes_evaluadas", 7, 800)
     opcional("Vacantes por evaluar de la última búsqueda", "vacantes_pendientes", 7, 600)
     opcional("Resumen de la conversación", "conversacion_resumen", 4, 400)

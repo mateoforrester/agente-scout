@@ -85,7 +85,9 @@ simulado.
 
 El agente ve en su contexto el perfil, las preferencias, las vacantes evaluadas recientes, las que
 quedaron por evaluar en la última búsqueda y el chat de la conversación actual, ya resumido. Así
-entiende "adaptame el CV para la segunda" o "evaluá las que faltan" sin volver a buscar.
+entiende "adaptame el CV para la segunda" o "evaluá las que faltan" sin volver a buscar. Cuando el
+pedido de adaptar el CV nombra una vacante ya evaluada ("la de Puerto Sur"), la encuentra el código
+y se la indica al agente, para que no dependa de leerla bien en la lista.
 
 Antes de mandar el CV a Gemini se ocultan los datos personales (DNI, teléfono, email, dirección).
 "Borrar todo" elimina perfil, conversaciones, CVs, checkpoints y traza.
