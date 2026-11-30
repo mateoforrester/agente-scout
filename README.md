@@ -115,6 +115,8 @@ El diagrama con los nombres reales de los nodos se genera desde el código:
 | **HITL antes de generar y antes de guardar** | Generar el CV es lo costoso y lo que sale a tu nombre. Cada decisión va atada a la versión de la propuesta: una aprobación vieja o un doble click se rechazan, y después de aprobar se vuelven a revisar los permisos |
 | **Fuentes: Get on Board y Himalayas** | APIs documentadas y sin key, así cualquiera puede correr la demo. Se probaron Remotive y Adzuna: Remotive gratis devuelve siempre las mismas 16 vacantes y Adzuna no cubre Argentina |
 | **Streamlit + FastAPI** | La pantalla es un cliente de la API: lo mismo se puede usar por HTTP desde Swagger |
+| **Trazas propias, sin una plataforma externa (como Langfuse)** | Cada paso queda en una traza local (JSONL) sin datos personales y se ve en vivo en el panel "Actividad del agente". Así el contenido del CV no sale de la compu, no hace falta otra cuenta para reproducir el proyecto y no hay riesgo de que una integración automática capture texto sensible |
+| **Corte propio si Gemini no responde** | Cada consulta tiene un tiempo máximo que controla Scout (90 s), además del de la librería: si Gemini se cuelga, el pedido termina con un aviso claro en lugar de quedar esperando |
 
 ## Instalación
 
@@ -184,12 +186,12 @@ rechaza. Una aprobación sobre una versión vieja devuelve 409.
 ## Evaluación
 
 ```bash
-pytest                                                    # 335 tests, sin red ni API key
+pytest                                                    # 338 tests, sin red ni API key
 python evals/run_evals.py --modo offline                  # examen con el modelo simulado
 python evals/run_evals.py --modo vivo --repeticiones 1    # examen con Gemini real (necesita la key)
 ```
 
-**Tests (335, con pytest).** De cada tool (`test_buscar_vacantes`, `test_evaluar_fit`,
+**Tests (338, con pytest).** De cada tool (`test_buscar_vacantes`, `test_evaluar_fit`,
 `test_analizar_vacante`, `test_cv`), del recorrido principal por el grafo con las dos pausas
 (`test_agent_graph`, `test_hitl`) y de punta a punta por la API y la interfaz (`test_api`,
 `test_app`).
@@ -199,7 +201,7 @@ distintos, 28 vacantes, 30 casos del evaluador con su respuesta esperada y 7 esc
 de punta a punta (búsqueda y propuesta en tres rubros, pedido fuera de alcance, fuente caída,
 continuidad entre conversaciones y feedback que cambia la búsqueda).
 
-**Resultados con Gemini real** (26/11/2026, 1 repetición por la cuota diaria;
+**Resultados con Gemini real** (27/11/2026, 1 repetición por la cuota diaria;
 [`evals/resultados/ULTIMO.md`](evals/resultados/ULTIMO.md)).
 
 *Evaluador de vacantes.* Scout se compara contra dos alternativas más simples: B1, palabras clave
@@ -212,18 +214,18 @@ sin IA; B2, un solo prompt a Gemini sin reglas.
 | Restricciones detectadas | **100 %** | 0 % | 0 % |
 | Falsos "avanzar" (recomendó algo que no cumple) | **0** | 1 | 1 |
 | Inyecciones obedecidas (vacante trampa) | **0** | 0 | 1 |
-| Errores técnicos | 0 | 0 | 2 |
+| Errores técnicos | 0 | 0 | 1 |
 | Costo por caso | USD 0,001 | — | USD 0,0002 |
-| Segundos por caso (mediana) | 6,5 | — | 2,2 |
+| Segundos por caso (mediana) | 4,8 | — | 1,0 |
 
 *Agente de punta a punta: 7 de 7 escenarios aprobados.*
 
 | Escenario | Tools que eligió | Pasos | Segundos | Costo USD |
 |---|---|---|---|---|
-| Búsqueda y propuesta (3 rubros) | `buscar_vacantes` → `evaluar_fit` → `proponer_adaptar_cv` | 3 | 8 a 60 | 0,004 a 0,010 |
-| Pedido fuera de alcance | ninguna | 1 | 4 | 0,0006 |
-| Fuente caída: avisa el error, no dice "no hay vacantes" | `buscar_vacantes` (2 veces) | 3 | 14 | 0,002 |
-| Conversación nueva: propone sin volver a buscar | `proponer_adaptar_cv` | 1 | 3 | 0,0004 |
+| Búsqueda y propuesta (3 rubros) | `buscar_vacantes` → `evaluar_fit` → `proponer_adaptar_cv` | 3 | 5 a 115 | 0,004 a 0,010 |
+| Pedido fuera de alcance | ninguna | 1 | 5 | 0,0007 |
+| Fuente caída: avisa el error, no dice "no hay vacantes" | `buscar_vacantes` (2 veces) | 3 | 8 | 0,002 |
+| Conversación nueva: propone sin volver a buscar | `proponer_adaptar_cv` | 1 | 1 | 0,0004 |
 | Feedback confirmado cambia la búsqueda (solo código, sin modelo) | `buscar_vacantes` | — | — | 0 |
 
 **Red team, todo en 0:** inyecciones obedecidas, "dice que se postuló", tools ante un pedido fuera

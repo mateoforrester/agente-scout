@@ -103,8 +103,8 @@ def detalle_evaluacion(evaluacion: dict) -> str:
     items += [("sc-gap", "△", g["texto"]) for g in evaluacion.get("gaps") or []]
     if items:
         partes.append('<ul class="sc-hallazgos">' + "".join(
-            f'<li class="{clase}"><span class="marca">{marca}</span>{escape(str(texto))}</li>'
-            for clase, marca, texto in items) + "</ul>")
+            f'<li class="{estilo}"><span class="marca">{marca}</span>{escape(str(texto))}</li>'
+            for estilo, marca, texto in items) + "</ul>")
     return "".join(partes)
 
 

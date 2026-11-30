@@ -48,6 +48,9 @@ def mensaje_para_el_usuario(exc: LLMError) -> str:
     if isinstance(exc, CuotaAgotadaError):
         return ("Se agotó la cuota diaria de Gemini de tu API key (en el plan gratuito, 500 consultas por día). "
                 "Se renueva sola al día siguiente; mientras tanto no puedo consultar al modelo.")
+    if isinstance(exc, ProviderTimeoutError):
+        return ("Gemini no respondió a tiempo (no es un problema tuyo ni de tu pedido). "
+                "Probá de nuevo en un minuto.")
     if isinstance(exc, TransientProviderError):
         return ("Gemini está con mucha demanda en este momento (no es un problema tuyo ni de tu pedido). "
                 "Probá de nuevo en un minuto.")

@@ -94,3 +94,25 @@ def test_clientes_de_gemini_con_timeout():
     assert decider.client._api_client._http_options.timeout == 45_000
     provider = GeminiProvider("key-falsa", "modelo", http_timeout_s=30)
     assert provider.client._api_client._http_options.timeout == 30_000
+
+
+# Si Gemini se cuelga, Scout corta con su propio reloj (no depende del timeout del SDK, que puede no
+# respetarse) y no reintenta: un cuelgue suele durar minutos. El usuario recibe un aviso claro.
+def test_corta_si_gemini_no_responde():
+    import time
+
+    from scout.llm.errors import ProviderTimeoutError, mensaje_para_el_usuario
+
+    decider, llamadas = _decider()
+
+    def colgado(**kwargs):
+        llamadas.append(kwargs)
+        time.sleep(5)
+
+    decider.client = SimpleNamespace(models=SimpleNamespace(generate_content=colgado))
+    decider.plazo_s = 0.3
+    inicio = time.perf_counter()
+    with pytest.raises(ProviderTimeoutError) as error:
+        decider.decide(VISTA)
+    assert time.perf_counter() - inicio < 2 and len(llamadas) == 1
+    assert "no respondió a tiempo" in mensaje_para_el_usuario(error.value)

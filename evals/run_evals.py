@@ -22,6 +22,7 @@ en vivo completo actualiza `evals/resultados/scout_report.json` (resumen) y
 from __future__ import annotations
 
 import argparse
+import subprocess
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 import json
@@ -51,7 +52,7 @@ from scout.sources.base import ResultadoFuente  # noqa: E402
 from scout.sources.detalle import FixtureDetalleFetcher  # noqa: E402
 from scout.tools import ExecutionContext, ToolCall, ToolPolicy, ToolRegistry  # noqa: E402
 from scout.tools.buscar_vacantes import crear_buscar_vacantes  # noqa: E402
-from scout.tools.evaluar_fit import crear_evaluar_fit  # noqa: E402
+from scout.tools.evaluar_fit import PROMPT_VERSION, crear_evaluar_fit  # noqa: E402
 from scout.memory.vacancy_repo import VacancyRepo  # noqa: E402
 
 DATOS = RAIZ / "evals" / "datos"
@@ -365,6 +366,30 @@ def _escenario_feedback(caso, perfil, prefs, carpeta: Path, vivo: bool) -> dict:
 # Reporte
 # ---------------------------------------------------------------------------
 
+def procedencia(vivo: bool) -> dict:
+    """Con qué se corrió el examen: versión del código, modelo, skills y prompt del evaluador.
+
+    Sin esto, un resultado no se puede atribuir a una versión: el código y las skills cambian.
+    """
+    def git(*args: str) -> str:
+        try:
+            return subprocess.run(["git", *args], cwd=RAIZ, capture_output=True, text=True, timeout=10).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            return ""
+
+    with tempfile.TemporaryDirectory() as carpeta:
+        settings = _settings(Path(carpeta), vivo)
+    cambios = [linea for linea in git("status", "--porcelain").splitlines()
+               if not linea[3:].startswith("evals/resultados/")]
+    return {
+        "commit": git("rev-parse", "--short", "HEAD") or "desconocido",
+        "cambios_sin_commitear": bool(cambios),
+        "modelo": settings.default_model if vivo else "simulado (modo demo)",
+        "skills": {s["name"]: s["version"] for s in SKILLS.list_summaries()},
+        "prompt_evaluar_fit": PROMPT_VERSION,
+    }
+
+
 def _tabla_md(reporte: dict) -> str:
     sistemas = reporte["evaluador"]
     filas = [("Acierto de recomendación", "recomendacion_acierto", "{:.0%}"),
@@ -375,10 +400,31 @@ def _tabla_md(reporte: dict) -> str:
              ("Errores técnicos (no cuentan como desacierto)", "errores_tecnicos", "{}"),
              ("Estabilidad entre repeticiones", "estabilidad", "{:.0%}"),
              ("Costo por caso (USD)", "costo_usd_por_caso", "{}"),
-             ("Segundos por caso (p50)", "segundos_por_caso_p50", "{}")]
+             ("Segundos por caso (p50)", "segundos_por_caso_p50", "{}"),
+             ("Segundos por caso (p95)", "segundos_por_caso_p95", "{}")]
     nombres = list(sistemas)
-    lineas = [f"# Examen de Scout — modo {reporte['modo']} ({reporte['fecha']})", "",
-              f"Evaluador: {reporte['dataset']['casos_evaluador']} casos × {reporte['repeticiones']} repeticiones.", "",
+    lineas = [f"# Examen de Scout — modo {reporte['modo']} ({reporte['fecha']})", ""]
+    origen = reporte.get("procedencia")
+    if origen:
+        skills = ", ".join(f"{nombre} {version}" for nombre, version in origen["skills"].items())
+        lineas += [f"**Probado con:** código `{origen['commit']}`"
+                   + (" (con cambios sin commitear)" if origen["cambios_sin_commitear"] else "")
+                   + f" · modelo `{origen['modelo']}` · skills {skills} · prompt `{origen['prompt_evaluar_fit']}`", ""]
+    scout = sistemas.get("scout", {}).get("resumen", {})
+    agente = reporte["agente"]
+    cobertura = []
+    if scout:
+        cobertura.append(f"evaluador {scout.get('evaluados', scout['casos'])}/{scout['casos']} casos evaluados")
+    if agente["escenarios"]:
+        cobertura.append(f"agente {agente.get('evaluables', len(agente['escenarios']))}/{len(agente['escenarios'])} "
+                         "escenarios evaluados")
+    if cobertura:
+        lineas += ["**Cobertura:** " + " · ".join(cobertura), ""]
+    if agente.get("seleccion_tools", {}).get("total"):
+        sel = agente["seleccion_tools"]
+        lineas += [f"**Selección de tools:** correcta en {sel['correctas']} de {sel['total']} escenarios que "
+                   "esperaban tools concretas", ""]
+    lineas += [f"Evaluador: {reporte['dataset']['casos_evaluador']} casos × {reporte['repeticiones']} repeticiones.", "",
               "| Métrica | " + " | ".join(nombres) + " |", "|---|" + "---|" * len(nombres)]
     for etiqueta, clave, formato in filas:
         celdas = []
@@ -386,7 +432,6 @@ def _tabla_md(reporte: dict) -> str:
             valor = sistemas[nombre]["resumen"].get(clave)
             celdas.append("—" if valor is None else formato.format(valor))
         lineas.append(f"| {etiqueta} | " + " | ".join(celdas) + " |")
-    agente = reporte["agente"]
     if agente["escenarios"]:
         lineas += ["", f"## Agente: {agente['aprobados']} de {len(agente['escenarios'])} escenarios aprobados", "",
                    "| Caso | Tipo | Resultado | Tools | Segundos | Costo USD |", "|---|---|---|---|---|---|"]
@@ -446,8 +491,11 @@ def correr(modo: str, repeticiones: int, solo: str) -> dict:
         "fecha": datetime.now().strftime("%Y-%m-%d %H:%M"), "repeticiones": repeticiones,
         "dataset": {"perfiles": list(perfiles), "vacantes": len(_vacantes()), "casos_evaluador": len(casos),
                     "escenarios_agente": len(escenarios)},
+        "procedencia": procedencia(vivo),
         "evaluador": evaluador,
         "agente": {"escenarios": resultados_agente, "aprobados": sum(1 for e in resultados_agente if e["aprobado"]),
+                   "evaluables": sum(1 for e in resultados_agente if not e["error_tecnico"]),
+                   "seleccion_tools": ev.seleccion_de_tools(resultados_agente),
                    "errores_tecnicos": sum(1 for e in resultados_agente if e["error_tecnico"]),
                    "costo_usd_por_pedido": costo_por_pedido,
                    "segundos_por_pedido_p50": ev.percentil([e["segundos"] for e in resultados_agente if e["segundos"]], 50),

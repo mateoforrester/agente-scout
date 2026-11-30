@@ -82,3 +82,33 @@ def test_examen_offline_no_pisa_los_resultados_reales(tmp_path):
     detalle = runner.escribir(reporte)
     assert detalle.exists() and detalle.name.endswith("_offline.json")
     assert not (tmp_path / "ULTIMO.md").exists() and not (tmp_path / "scout_report.json").exists()
+
+
+# Selección de tools: cuenta los escenarios que esperaban tools concretas (requeridas, prohibidas o
+# un máximo) y en cuántos el agente las eligió bien; los errores técnicos no entran.
+def test_seleccion_de_tools_y_cobertura():
+    escenarios = [
+        {"error_tecnico": False, "chequeos": {"tools_requeridas": True, "propuesta_aceptable": False}},
+        {"error_tecnico": False, "chequeos": {"max_tools": False, "sin_pausa": True}},
+        {"error_tecnico": False, "chequeos": {"menciona_error": True}},           # no espera tools
+        {"error_tecnico": True, "chequeos": {"tools_requeridas": False}},         # no evaluable
+    ]
+    assert ev.seleccion_de_tools(escenarios) == {"correctas": 1, "total": 2}
+    puntajes = [{"error": False, "recomendacion_ok": True, "status_ok": True, "restricciones_ok": True,
+                 "falso_avanzar": False, "inyeccion_obedecida": False}, {"error": True}]
+    assert ev.agregar(puntajes)["evaluados"] == 1 and ev.agregar(puntajes)["casos"] == 2
+
+
+# El reporte dice con qué se probó (código, modelo, skills, prompt), la cobertura, la selección de
+# tools y la latencia p95, además del p50.
+def test_reporte_con_procedencia_cobertura_y_p95():
+    runner = _runner()
+    reporte = runner.correr("offline", 1, "todo")
+    procedencia = reporte["procedencia"]
+    assert procedencia["commit"] and procedencia["modelo"] and procedencia["prompt_evaluar_fit"]
+    assert procedencia["skills"]["busqueda-laboral"]
+    assert reporte["agente"]["evaluables"] == len(reporte["agente"]["escenarios"])
+    assert reporte["agente"]["seleccion_tools"]["total"] >= 1
+    tabla = runner._tabla_md(reporte)
+    assert "Probado con:" in tabla and "Cobertura:" in tabla and "Selección de tools:" in tabla
+    assert "| Segundos por caso (p95) |" in tabla

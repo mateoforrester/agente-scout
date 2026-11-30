@@ -165,6 +165,34 @@ class FakeProvider:
         return self._result(self._answer(prompt), prompt, started)
 
 
+def con_plazo(funcion, plazo_s: float):
+    """Corre una llamada sincrónica a Gemini con un tiempo máximo que controla Scout.
+
+    El timeout HTTP del SDK no siempre se respeta (se observaron llamadas colgadas de minutos), así
+    que la llamada corre en un hilo aparte y, si no termina en `plazo_s`, se corta con
+    `ProviderTimeoutError`. El hilo queda terminando en segundo plano; su resultado se descarta.
+    """
+    import threading
+
+    resultado: dict = {}
+    terminado = threading.Event()
+
+    def correr() -> None:
+        try:
+            resultado["valor"] = funcion()
+        except BaseException as exc:  # se relanza en el hilo que espera
+            resultado["error"] = exc
+        finally:
+            terminado.set()
+
+    threading.Thread(target=correr, daemon=True, name="llamada-gemini").start()
+    if not terminado.wait(plazo_s):
+        raise ProviderTimeoutError(f"Gemini no respondió en {plazo_s:.0f} segundos")
+    if "error" in resultado:
+        raise resultado["error"]
+    return resultado["valor"]
+
+
 def opciones_http(timeout_s: float):
     """Tiempo máximo por llamada HTTP a Gemini (el SDK lo recibe en milisegundos).
 
@@ -192,6 +220,7 @@ class GeminiProvider:
         self.model = model
         self._api_key = api_key
         self._http = opciones_http(http_timeout_s)
+        self._plazo_s = http_timeout_s
         self.client = genai.Client(api_key=api_key, http_options=self._http)
         # El cliente async queda atado al event loop donde se usó por primera vez. Scout
         # corre cada lote con su propio `asyncio.run` (evaluar_fit, adaptar_cv…), así que se
@@ -283,11 +312,11 @@ class GeminiProvider:
             raise InvalidRequestError("El prompt no puede estar vacío")
         started = time.perf_counter()
         try:
-            response = self.client.models.generate_content(
+            response = con_plazo(lambda: self.client.models.generate_content(
                 model=self.model, contents=prompt, config=self._config(system, temperature, response_schema)
-            )
+            ), self._plazo_s)
             return self._normalize(response, started)
-        except InvalidProviderResponseError:
+        except (InvalidProviderResponseError, ProviderTimeoutError):
             raise
         except Exception as exc:
             raise self._map_exception(exc) from exc

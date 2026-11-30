@@ -16,8 +16,8 @@ import json
 import time
 from typing import Callable, Protocol
 
-from ..llm.errors import TransientProviderError
-from ..llm.providers import GeminiProvider
+from ..llm.errors import ProviderTimeoutError, TransientProviderError
+from ..llm.providers import GeminiProvider, con_plazo
 from .decision import AgentDecision
 
 
@@ -86,6 +86,8 @@ class GeminiDecider:
 
         # Con tiempo máximo por llamada: sin él, una conexión colgada deja el pedido "trabajando" para siempre.
         self.client = genai.Client(api_key=api_key, http_options=opciones_http(http_timeout_s))
+        # Además, Scout corta con su propio reloj: el timeout del SDK no siempre se respeta.
+        self.plazo_s = http_timeout_s
         self.model = model
         self.max_retries = max_retries
         self.base_delay_s = base_delay_s
@@ -105,13 +107,18 @@ class GeminiDecider:
             tools=[types.Tool(function_declarations=declarations)] if declarations else None,
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
         )
-        return self.client.models.generate_content(model=self.model, contents=_prompt(vista), config=config)
+        return con_plazo(
+            lambda: self.client.models.generate_content(model=self.model, contents=_prompt(vista), config=config),
+            getattr(self, "plazo_s", 90.0),
+        )
 
     def decide(self, vista: VistaDecider) -> DecisionConCosto:
         for intento in range(self.max_retries + 1):
             try:
                 response = self._llamar(vista)
                 break
+            except ProviderTimeoutError:
+                raise  # Gemini colgado: no se reintenta (suele durar minutos); el pedido avisa enseguida
             except Exception as exc:
                 error = GeminiProvider._map_exception(exc)
                 if not isinstance(error, TransientProviderError) or intento == self.max_retries:
