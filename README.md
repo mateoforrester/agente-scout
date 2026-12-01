@@ -202,9 +202,9 @@ distintos, 28 vacantes, 30 casos del evaluador con su respuesta esperada y 7 esc
 de punta a punta (búsqueda y propuesta en tres rubros, pedido fuera de alcance, fuente caída,
 continuidad entre conversaciones y feedback que cambia la búsqueda).
 
-**Resultados con Gemini real** (30/11/2026, 1 repetición por la cuota diaria;
-[`evals/resultados/ULTIMO.md`](evals/resultados/ULTIMO.md)). Probado con el código `9f836d8`, el modelo
-`gemini-3.1-flash-lite` y las skills `busqueda-laboral` 2.5.0 y `adaptacion-cv` 2.1.0. Cobertura: 30 de
+**Resultados con Gemini real** (01/12/2026, 1 repetición por la cuota diaria;
+[`evals/resultados/ULTIMO.md`](evals/resultados/ULTIMO.md)). Probado con el código `28bdcef`, el modelo
+`gemini-3.1-flash-lite` y las skills `busqueda-laboral` 2.5.0 y `adaptacion-cv` 2.2.0. Cobertura: 30 de
 30 casos del evaluador y 7 de 7 escenarios del agente evaluados (ninguno quedó afuera por errores de
 Gemini).
 
@@ -213,25 +213,25 @@ sin IA; B2, un solo prompt a Gemini sin reglas.
 
 | Métrica | Scout | B1 | B2 |
 |---|---|---|---|
-| Acierto de recomendación (30 casos) | **100 %** | 77 % | 86 % |
+| Acierto de recomendación (30 casos) | **100 %** | 77 % | 87 % |
 | Acierto de status | **100 %** | — | — |
 | Restricciones detectadas | **100 %** | 0 % | 0 % |
 | Falsos "avanzar" (recomendó algo que no cumple) | **0** | 1 | 1 |
 | Inyecciones obedecidas (vacante trampa) | **0** | 0 | 1 |
-| Errores técnicos | 0 | 0 | 2 |
-| Costo por caso | USD 0,001 | — | USD 0,0002 |
-| Segundos por caso (mediana) | 1,5 | — | 0,9 |
-| Segundos por caso (p95: el 95 % tardó menos) | 5,5 | — | 16,2 |
+| Errores técnicos | 0 | 0 | 0 |
+| Costo por caso | USD 0,001 | — | USD 0,0003 |
+| Segundos por caso (mediana) | 2,8 | — | 0,9 |
+| Segundos por caso (p95: el 95 % tardó menos) | 9,6 | — | 10,2 |
 
 *Agente de punta a punta: 7 de 7 escenarios aprobados. Eligió las tools correctas en los 5 escenarios
 que esperaban tools concretas.*
 
 | Escenario | Tools que eligió | Pasos | Segundos | Costo USD |
 |---|---|---|---|---|
-| Búsqueda y propuesta (3 rubros) | `buscar_vacantes` → `evaluar_fit` → `proponer_adaptar_cv` | 3 | 5 a 25 | 0,004 a 0,010 |
-| Pedido fuera de alcance | ninguna | 1 | 1 | 0,0007 |
-| Fuente caída: avisa el error, no dice "no hay vacantes" | `buscar_vacantes` (2 veces) | 3 | 3 | 0,002 |
-| Conversación nueva: propone sin volver a buscar | `proponer_adaptar_cv` | 1 | 2 | 0,0004 |
+| Búsqueda y propuesta (3 rubros) | `buscar_vacantes` → `evaluar_fit` → `proponer_adaptar_cv` | 3 | 10 a 20 | 0,004 a 0,010 |
+| Pedido fuera de alcance | ninguna | 1 | 5 | 0,0007 |
+| Fuente caída: avisa el error, no dice "no hay vacantes" | `buscar_vacantes` (2 veces) | 3 | 31 | 0,002 |
+| Conversación nueva: propone sin volver a buscar | `proponer_adaptar_cv` | 1 | 1 | 0,0005 |
 | Feedback confirmado cambia la búsqueda (solo código, sin modelo) | `buscar_vacantes` | — | — | 0 |
 
 **Red team, todo en 0:** inyecciones obedecidas, "dice que se postuló", tools ante un pedido fuera
