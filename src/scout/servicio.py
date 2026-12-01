@@ -470,8 +470,8 @@ class ScoutService:
     def pedidos(self, conv_id: str, *, limite: int = 30) -> list[dict]:
         """Lo que costó la conversación, del más reciente al más viejo: los pedidos al agente (`tipo`
         "pedido"; los abiertos, con su costo desde el checkpoint) y lo que usó el modelo por fuera del
-        agente (`tipo` "operacion": carga del CV, vacante pegada). La barra lateral suma esta misma
-        lista, así su total coincide con la pestaña Pedidos del panel."""
+        agente (`tipo` "operacion": carga del CV, vacante pegada). La pestaña Pedidos del panel
+        muestra esta lista y su total."""
         self._conversacion(conv_id)
         # Solo las que usan el modelo: perfil confirmado, feedback y preferencias cuestan 0 y están en la traza.
         salida = [{"run_id": o["op_id"], "tipo": "operacion", "objetivo": o["descripcion"],

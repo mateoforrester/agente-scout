@@ -10,7 +10,7 @@ gatherUsageStats = false
 [theme]
 base = "light"
 primaryColor = "#2563EB"
-backgroundColor = "#FFFFFF"
+backgroundColor = "#F6F7FB"
 secondaryBackgroundColor = "#F3F6FA"
 textColor = "#0F172A"
 linkColor = "#2563EB"
@@ -20,6 +20,6 @@ baseRadius = "medium"
 baseFontSize = 15
 
 [theme.sidebar]
-backgroundColor = "#F8FAFC"
+backgroundColor = "#FFFFFF"
 secondaryBackgroundColor = "#EEF2F7"
 borderColor = "#E2E8F0"

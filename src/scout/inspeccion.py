@@ -51,6 +51,12 @@ def _detalle(evento: dict) -> str:
         if p["tool"] == "evaluar_fit":
             partes.append(", ".join(f'{r["fit"]}% {r["recomendacion"]}' for r in m.get("resultados", [])))
         return " · ".join(partes)
+    if nombre == "lote_completado":
+        return (f'completó la lista de evaluar_fit: el modelo pasó {p.get("pedidos")} '
+                f'y se evalúan {p.get("evaluadas")} (las que eligió la búsqueda)')
+    if nombre == "propuesta_automatica":
+        return (f'propuso adaptar el CV de la mejor recomendada ({p.get("fit")}%): '
+                'el modelo había respondido en texto, sin los botones de aprobación')
     if nombre == "skill_body_load":
         return f'cargó las instrucciones de {p.get("skill", "")}'
     if nombre == "skill_resource_load":
@@ -143,7 +149,8 @@ _ACTOR = {
     "run_started": "pedido", "run_completed": "pedido", "skill_selected": "código", "skill_body_load": "skill",
     "skill_resource_load": "skill", "approval_requested": "agente", "human_decision": "vos",
     "policy_authorized": "policy", "policy_denied": "policy", "proposal_edited": "vos", "cv_generated": "adaptar_cv",
-    "cv_saved": "guardar_cv", "repeated_call": "código", "budget_exhausted": "código", "decision_error": "modelo",
+    "cv_saved": "guardar_cv", "repeated_call": "código", "lote_completado": "código",
+    "propuesta_automatica": "código", "budget_exhausted": "código", "decision_error": "modelo",
     "revalidation": "código", "revalidation_skipped": "código", "vacancy_closed": "código",
     "cv_procesado": "carga del CV", "perfil_confirmado": "vos", "vacante_pegada": "vacante pegada",
     "feedback": "vos", "preference_proposed": "código", "preference_saved": "vos", "preference_declined": "vos",
@@ -248,6 +255,8 @@ def decidido_por(eventos: list[dict]) -> list[dict]:
         elif e["event"] == "decision":
             quien = "modelo" if p.get("decidido_por") == "modelo" else "guion"
             lineas.append({"quien": quien, "que": f'eligió {p["decision"].get("tool_name") or "responder"}'})
+        elif e["event"] == "propuesta_automatica":
+            lineas.append({"quien": "código", "que": "propuso la mejor recomendada"})
         elif e["event"] == "human_decision":
             lineas.append({"quien": "vos", "que": _decision_humana(p)})
         elif e["event"] == "node_waiting":

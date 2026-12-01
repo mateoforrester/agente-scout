@@ -134,6 +134,29 @@ def armar_prompt(vacante: Vacante, perfil: Perfil, prefs: Preferencias | None, p
     return builder.build()
 
 
+def reutilizable(previa: ResultadoFit | None, huella: str) -> ResultadoFit | None:
+    """La evaluación guardada, si evaluar de nuevo daría lo mismo (misma huella y sin error)."""
+    if previa is not None and previa.huella == huella and previa.status != "ERROR":
+        return previa
+    return None
+
+
+def cuantas_se_reutilizan(repo: VacancyRepo, user_id: str, vacante_ids: list[str], perfil: Perfil | None,
+                          prefs: Preferencias | None, skills: SkillLoader) -> int:
+    """Cuántas de esas vacantes ya tienen una evaluación vigente (se reutilizan sin llamar al modelo).
+
+    Es la misma regla que aplica la tool; sirve para avisar en vivo cuántas se evalúan de verdad.
+    """
+    candidato = huella_candidato(perfil, prefs)
+    version_skill = skills.version(SKILL)
+    return sum(
+        1 for vacante in repo.obtener_vacantes(vacante_ids)
+        if reutilizable(repo.ultima_evaluacion(user_id, vacante.id),
+                        huella_evaluacion(candidato, vacante, version_skill=version_skill,
+                                          version_prompt=PROMPT_VERSION)) is not None
+    )
+
+
 def crear_evaluar_fit(
     *,
     user_id: str,
@@ -227,8 +250,8 @@ def crear_evaluar_fit(
         for vacante in vacantes:
             huellas[vacante.id] = huella_evaluacion(candidato, vacante, version_skill=version_skill,
                                                     version_prompt=PROMPT_VERSION)
-            previa = repo.ultima_evaluacion(user_id, vacante.id)
-            if previa is not None and previa.huella == huellas[vacante.id] and previa.status != "ERROR":
+            previa = reutilizable(repo.ultima_evaluacion(user_id, vacante.id), huellas[vacante.id])
+            if previa is not None:
                 reutilizables[vacante.id] = previa
         nuevas = [v for v in vacantes if v.id not in reutilizables]
         evaluadas_nuevas = iter(correr_async(evaluar_lote(nuevas, perfil, prefs), provider) if nuevas else [])

@@ -35,6 +35,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import re
 import time
 from typing import Any, TypedDict
 
@@ -54,6 +55,7 @@ from ..skills_loader import SkillLoader
 from ..sources.detalle import DetalleFetcher
 from ..tools import ExecutionContext, ToolCall, ToolPolicy, ToolRegistry
 from ..tools.analizar_vacante import FUENTES_SIN_DETALLE
+from ..tools.evaluar_fit import cuantas_se_reutilizan
 from ..memory.vacancy_repo import VacancyRepo
 from ..observability import costo_usd
 from .contexto import armar_contexto_agente, resumen_para_traza, vacantes_nombradas
@@ -66,7 +68,7 @@ _TOOLS_POST_EVALUACION = {"analizar_vacante_profundo", "proponer_adaptar_cv"}
 
 # Campos de la metadata de una tool que se conservan en el state (el resto, solo en la traza).
 _METADATA_EN_STATE = (
-    "status", "error_code", "authorized", "vacante_ids", "vacante_id", "encontrados", "motivo", "fit",
+    "status", "error_code", "authorized", "vacante_ids", "pendientes_ids", "vacante_id", "encontrados", "motivo", "fit",
     "rechazada", "decision_usuario", "cv_final", "cv_version",
 )
 
@@ -269,6 +271,98 @@ def fuentes_sin_respuesta(observaciones: list[dict]) -> bool:
     return bool(busquedas) and not any(o.get("ok") for o in busquedas)
 
 
+# Tope de vacantes por llamada a `evaluar_fit` (el mismo que valida la tool).
+MAX_LOTE_EVALUACION = 10
+
+
+def completar_lote(ids: list, observaciones: list[dict], pendientes_previas: list[str] | None = None,
+                   *, nombradas: set[str] | frozenset = frozenset()) -> list[str]:
+    """Los ids que se evalúan de verdad cuando el modelo pide `evaluar_fit`.
+
+    Copiar diez ids largos al pie de la letra es una tarea mecánica en la que el modelo se equivoca
+    (pasa los primeros cuatro y corta, o deja una coma pegada). Decidir *cuándo* evaluar es del
+    modelo; armar la lista completa lo hace el código:
+
+    - Si en este pedido hubo una búsqueda y los ids del modelo son parte de las que eligió
+      (`vacante_ids`), se evalúan todas las elegidas; si son parte de las que quedaron afuera
+      (`pendientes_ids`, el segundo lote), todas esas.
+    - Sin búsqueda en el pedido ("evaluá las que faltan"), lo mismo con las pendientes de la
+      búsqueda anterior, salvo que el usuario haya nombrado una vacante puntual (`nombradas`).
+    - Cualquier otro caso (una vacante pegada o ya evaluada) queda como lo pidió el modelo.
+
+    No se agregan las que ya se evaluaron en este pedido y nunca pasa de diez. Los ids se limpian
+    de espacios y puntuación sueltos.
+    """
+    limpios: list[str] = []
+    for vid in ids:
+        vid = str(vid).strip(" \t\n,;.\"'")
+        if vid and vid not in limpios:
+            limpios.append(vid)
+    seleccion: list[str] | None = None
+    pendientes: list[str] = []
+    evaluadas: set[str] = set()
+    for obs in observaciones:
+        metadata = obs.get("metadata") or {}
+        if obs.get("tool") == "buscar_vacantes" and obs.get("ok"):
+            seleccion = list(metadata.get("vacante_ids") or [])
+            pendientes = list(metadata.get("pendientes_ids") or [])
+        elif obs.get("tool") == "evaluar_fit" and obs.get("ok"):
+            evaluadas.update(r["vacante_id"] for r in metadata.get("resultados") or [])
+    if seleccion is None:
+        if set(limpios) & set(nombradas):
+            return limpios
+        listas = [list(pendientes_previas or [])]
+    else:
+        listas = [seleccion, pendientes]
+    pedidos = set(limpios)
+    for lista in listas:
+        if pedidos and pedidos <= set(lista):
+            return [vid for vid in lista if vid in pedidos or vid not in evaluadas][:MAX_LOTE_EVALUACION]
+    return limpios
+
+
+# El usuario pidió explícitamente no recibir una propuesta ("solo evaluá", "no me propongas nada").
+_SIN_PROPUESTA = re.compile(
+    r"\b(no\s+(me\s+)?(propongas|propong[aá]s|adaptes|adapt[eé]s)|sin\s+(proponer|propuesta|adaptar)"
+    r"|solo\s+(evalu|busc|mostr|list)|solamente\s+(evalu|busc|mostr|list))", re.IGNORECASE)
+
+
+def vacante_para_proponer(observaciones: list[dict], abiertas: list[dict], objetivo: str) -> dict | None:
+    """La vacante que el código propone cuando el modelo respondió en texto en vez de proponer.
+
+    La skill pide proponer la mejor "avanzar" con `proponer_adaptar_cv` (así aparecen los botones
+    de aprobación) en lugar de preguntar en texto; esta regla lo garantiza. Devuelve
+    `{"vacante_id", "fit"}` o `None` si no corresponde:
+
+    - no se evaluó nada "avanzar" en este pedido, o ya se intentó una propuesta en este pedido;
+    - el usuario pidió no recibir propuestas;
+    - hay propuestas esperando tu decisión (`abiertas`) y la mejor nueva no las supera en encaje
+      (se propone de a una, salvo que aparezca una mejor).
+
+    Nunca se propone una vacante que ya tiene una propuesta abierta. La propuesta igual pasa por
+    las reglas de `proponer_adaptar_cv` y espera la aprobación del usuario.
+    """
+    if _SIN_PROPUESTA.search(objetivo or ""):
+        return None
+    if any(o.get("tool") == "proponer_adaptar_cv" for o in observaciones):
+        return None
+    ultimas: dict[str, dict] = {}
+    for obs in observaciones:
+        if obs.get("tool") == "evaluar_fit" and obs.get("ok"):
+            for r in (obs.get("metadata") or {}).get("resultados") or []:
+                ultimas[r["vacante_id"]] = r
+    ya_abiertas = {a["vacante_id"] for a in abiertas}
+    candidatas = [r for r in ultimas.values()
+                  if r.get("recomendacion") == "avanzar" and r.get("status") not in ("ERROR", "NO_EVALUABLE")
+                  and r["vacante_id"] not in ya_abiertas]
+    if not candidatas:
+        return None
+    mejor = max(candidatas, key=lambda r: r.get("fit") or 0)  # a igual encaje, la primera evaluada
+    if abiertas and (mejor.get("fit") or 0) <= max((a.get("fit") or 0) for a in abiertas):
+        return None
+    return {"vacante_id": mejor["vacante_id"], "fit": mejor.get("fit")}
+
+
 def resumen_de_evaluadas(observaciones: list[dict], obtener_vacante, *, n: int = 3) -> str | None:
     """Las mejores vacantes evaluadas en el pedido, para no cerrar con las manos vacías.
 
@@ -358,6 +452,23 @@ def build_graph(deps: AgentDeps, checkpointer):
                  if len(nombradas) == 1 else
                  "Coinciden varias vacantes ya evaluadas con lo que nombró el usuario: preguntale cuál.")
         return aviso + "\n" + delimitar("vacante_nombrada", lineas)
+
+    def lote_completo(state: ScoutState, decision: dict) -> dict:
+        """La decisión de evaluar con la lista de ids completa (ver `completar_lote`); queda en la traza."""
+        pedidos = list(decision["arguments"].get("vacante_ids") or [])
+        conversacion = state.get("conversacion") or {}
+        previas = list(conversacion.get("pendientes_ids") or [])
+        nombradas = set()
+        if previas and not any(o.get("tool") == "buscar_vacantes" for o in state["observaciones"]):
+            vacantes = [v for v in (deps.repo.obtener_vacante(vid) for vid in previas) if v is not None]
+            nombradas = {v.id for v in vacantes_nombradas(state["objetivo"], vacantes)}
+        ids = completar_lote(pedidos, state["observaciones"], previas, nombradas=nombradas)
+        if ids == pedidos:
+            return decision
+        limpios = completar_lote(pedidos, [])  # sin listas de referencia: solo limpia los ids
+        trace(state, "lote_completado", pedidos=len(pedidos), evaluadas=len(ids),
+              agregadas=len([vid for vid in ids if vid not in limpios]))
+        return {**decision, "arguments": {**decision["arguments"], "vacante_ids": ids}}
 
     def ejecutar_efecto(state: ScoutState, accion: ProposedAction, tool: str, args: dict, estado_cv: str) -> dict:
         """Ejecuta un efecto aprobado pasando por el registro de acciones (idempotencia).
@@ -593,9 +704,26 @@ def build_graph(deps: AgentDeps, checkpointer):
         emitir_evento("modelo", paso=state["step"] + 1, modelo=modelo or "guion", ms=ms,
                       tokens_entrada=resultado.input_tokens, tokens_salida=resultado.output_tokens,
                       tool=decision.tool_name if decision.action == "tool" else None, decidido_por=decidido_por)
+        decision_final = decision.model_dump()
+        visibles = [d["name"] for d in declarations]
+        if decision.action == "final" and "proponer_adaptar_cv" in visibles \
+                and (state.get("datos") or {}).get("skill") == "busqueda-laboral":
+            # El modelo respondió en texto: si hay una "avanzar" para proponer, la propone el código.
+            elegida = vacante_para_proponer(state["observaciones"],
+                                            (state.get("conversacion") or {}).get("propuestas_abiertas") or [],
+                                            state["objetivo"])
+            if elegida:
+                fit = elegida.get("fit")
+                decision_final = {
+                    "action": "tool", "tool_name": "proponer_adaptar_cv", "final_answer": None, "razon": None,
+                    "arguments": {"vacante_id": elegida["vacante_id"],
+                                  "motivo": f"Es la que mejor encaja ({fit}%) entre las recomendadas para avanzar."},
+                }
+                trace(state, "propuesta_automatica", vacante_id=elegida["vacante_id"], fit=fit,
+                      abiertas=len((state.get("conversacion") or {}).get("propuestas_abiertas") or []))
         return {
-            "decision": decision.model_dump(),
-            "tools_visibles": [d["name"] for d in declarations],
+            "decision": decision_final,
+            "tools_visibles": visibles,
             # Los campos de ruteo de una pausa anterior no se arrastran a la próxima ruta.
             "resultado_hitl": None,
             "hitl_error": None,
@@ -612,6 +740,8 @@ def build_graph(deps: AgentDeps, checkpointer):
 
     def ejecutar_tool(state: ScoutState) -> dict:
         decision = state["decision"]
+        if decision["tool_name"] == "evaluar_fit":
+            decision = lote_completo(state, decision)
         if decision["tool_name"] == "analizar_vacante_profundo" and analisis_agotados(state):
             obs = observacion(decision["tool_name"], False,
                               f"Ya se hicieron los {deps.max_analisis_profundos} análisis profundos de este pedido: "
@@ -644,7 +774,14 @@ def build_graph(deps: AgentDeps, checkpointer):
                   arguments=sanitize_for_trace(decision["arguments"]), metadata=metadata)
             return {"observaciones": state["observaciones"] + [obs], "pending_action": None,
                     "firmas": firmas + [firma]}
-        emitir("tool", mensaje_de_tool(decision["tool_name"], decision["arguments"]), tool=decision["tool_name"])
+        reutilizadas = 0
+        if decision["tool_name"] == "evaluar_fit":
+            # Las que ya tienen una evaluación vigente se reutilizan: el aviso cuenta solo las nuevas.
+            ids = list(decision["arguments"].get("vacante_ids") or [])
+            reutilizadas = cuantas_se_reutilizan(deps.repo, deps.user_id, ids, deps.memory.cargar_perfil(),
+                                                 deps.memory.cargar_preferencias(), deps.skills)
+        emitir("tool", mensaje_de_tool(decision["tool_name"], decision["arguments"], reutilizadas=reutilizadas),
+               tool=decision["tool_name"])
         emitir_evento("tool", tool=decision["tool_name"], fase="inicio",
                       argumentos=sanitize_for_trace(decision["arguments"]))
         result = deps.registry.run(

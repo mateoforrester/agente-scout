@@ -25,6 +25,7 @@ _COLOR_PUNTO = {"trabajando": COLORES["corriendo"][1], "esperando": COLORES["esp
                 "terminado": COLORES["hecho"][1], "error": COLORES["error"][1], "vacio": COLORES["sin_ejecutar"][1]}
 # Mientras trabaja se ven las últimas líneas (la traza no crece sin fin); al terminar queda completa.
 _MAX_LINEAS_EN_VIVO = 14
+_SOLO_EN_EL_GRAFO = {"node_started", "node_completed"}
 
 
 def _linea_traza(instante: str | None, actor: str, detalle: str, nivel: str = "info") -> str:
@@ -46,7 +47,6 @@ class Panel:
         self.ph_decidido = st.empty()
         self.ph_grafo = st.empty()
         st.markdown(self._leyenda(), unsafe_allow_html=True)
-        self.ph_chips = st.empty()
         pestanas = st.tabs(PESTANAS)
         with pestanas[0]:
             self.ph_traza = st.empty()
@@ -83,13 +83,22 @@ class Panel:
                 self._estado("error", "El último pedido quedó a mitad · " + " · ".join(partes))
         self._decidido(datos.get("decidido_por") or [])
         self._grafo(datos["grafo"]["nodos"], datos["grafo"]["aristas"])
-        self._chips(resumen or {})
         self._traza_final(datos.get("traza") or [], datos.get("fuera_del_agente") or [])
 
     # -- piezas ----------------------------------------------------------------------------
 
     def _estado(self, tipo: str, texto: str) -> None:
-        vivo = " vivo" if tipo == "trabajando" else ""
+        if tipo == "trabajando":
+            # Mientras trabaja, lo que está haciendo ahora va destacado y el pedido queda abajo, chico.
+            pedido = getattr(self, "vivo_objetivo", "")
+            self.ph_estado.markdown(
+                f'<div class="sc-ahora"><div class="etiqueta"><span class="sc-punto vivo" '
+                f'style="background:{_COLOR_PUNTO[tipo]}"></span>Ahora</div>'
+                f'<div class="frase">{escape(texto)}</div>'
+                + (f'<div class="pedido">Tu pedido: {escape(pedido)}</div>' if pedido else "")
+                + "</div>", unsafe_allow_html=True)
+            return
+        vivo = ""
         self.ph_estado.markdown(
             f'<div class="sc-estado"><span class="sc-punto{vivo}" style="background:{_COLOR_PUNTO[tipo]}"></span>'
             f'<span>{escape(texto)}</span></div>', unsafe_allow_html=True)
@@ -113,15 +122,9 @@ class Panel:
             for e, t in LEYENDA)
         return f'<div class="sc-leyenda">{items}<span>· los eventos vienen del backend</span></div>'
 
-    def _chips(self, resumen: dict) -> None:
-        contadores = [(resumen.get("llamadas_modelo", 0), "decisión del agente", "decisiones del agente"),
-                      (resumen.get("tools", 0), "tool", "tools"), (resumen.get("pausas", 0), "pausa", "pausas")]
-        html = "".join(f'<span class="sc-chip"><b>{n}</b> {uno if n == 1 else varios}</span>'
-                       for n, uno, varios in contadores)
-        html += f'<span class="sc-chip"><b>{escape(formato.usd(resumen.get("costo_usd")))}</b></span>'
-        self.ph_chips.markdown(f'<div class="sc-chips">{html}</div>', unsafe_allow_html=True)
-
     def _traza_final(self, filas: list[dict], fuera: list[dict] | None = None) -> None:
+        # "Empezó / terminó" de cada nodo no se listan: el grafo ya muestra el recorrido en colores.
+        filas = [f for f in filas if f.get("evento") not in _SOLO_EN_EL_GRAFO]
         with self.ph_traza.container(height=380, border=False, key="sc_traza"):
             if not filas and not fuera:
                 st.caption("Acá aparece, paso a paso, quién decidió, qué se ejecutó y qué devolvió.")
@@ -164,8 +167,13 @@ class Panel:
         if not pedidos:
             st.caption("Los pedidos de esta conversación, con lo que costó cada uno.")
             return
-        st.caption("Incluye lo que usa el modelo fuera del agente (carga del CV, vacantes pegadas): "
-                   "el total es el mismo que el de la barra lateral.")
+        costo = sum(p.get("costo_usd") or 0 for p in pedidos)
+        tokens = sum((p.get("input_tokens") or 0) + (p.get("output_tokens") or 0) for p in pedidos)
+        cuales = "los últimos 30 pedidos" if len(pedidos) >= 30 else "esta conversación"
+        st.markdown(f'<div class="sc-total">Total de {cuales}: <b>{escape(formato.usd(costo))}</b> · '
+                    f'{escape(formato.tokens(tokens))} tokens</div>', unsafe_allow_html=True)
+        st.caption("Cada fila es un pedido, con todo lo que usó el modelo para resolverlo. Incluye lo que usa "
+                   "fuera del agente (carga del CV, vacantes pegadas).")
         st.dataframe([{"hora": formato.hora(p.get("created_at")), "pedido": p["objetivo"],
                        "cómo terminó": p.get("stop_reason") or "–",
                        "tokens": formato.tokens((p.get("input_tokens") or 0) + (p.get("output_tokens") or 0)),
@@ -222,16 +230,16 @@ class Panel:
         self.vivo_resumen = {"llamadas_modelo": 0, "tools": 0, "pausas": 0, "costo_usd": None}
         self.vivo_decidido: list[dict] = []
         self.vivo_lineas: list[str] = []
-        self._estado("trabajando", f"Trabajando: {objetivo[:80]}")
+        self.vivo_objetivo = objetivo[:80] + ("…" if len(objetivo) > 80 else "")
+        self._estado("trabajando", "Empezando…")
         self._decidido([])
         self._grafo({}, [])
-        self._chips(self.vivo_resumen)
         self.ph_traza.markdown('<div class="sc-traza"></div>', unsafe_allow_html=True)
 
     def actualizar(self, evento: dict) -> None:
         tipo, cuando = evento.get("tipo"), evento.get("hora")
         if tipo == "progreso":
-            self._estado("trabajando", f'Trabajando: {evento.get("mensaje", "")}…')
+            self._estado("trabajando", f'{evento.get("mensaje", "")}…')
             return
         if tipo == "nodo":
             nodo, estado = evento["nodo"], evento["estado"]
@@ -245,10 +253,10 @@ class Panel:
                 self._decidido(self.vivo_decidido)
             self.vivo_nodos[nodo] = estado
             self._grafo(self.vivo_nodos, self.vivo_aristas)
-            texto = {"corriendo": "empezó", "hecho": "terminó", "esperando": "esperando tu decisión",
-                     "error": "falló"}.get(estado, estado)
-            nivel = {"hecho": "ok", "esperando": "pausa", "error": "error"}.get(estado, "info")
-            self._agregar_linea(cuando, nodo, texto, nivel)
+            # En la traza solo lo que dice algo: una pausa o una falla (el recorrido ya lo pinta el grafo).
+            if estado in ("esperando", "error"):
+                texto = "esperando tu decisión" if estado == "esperando" else "falló"
+                self._agregar_linea(cuando, nodo, texto, "pausa" if estado == "esperando" else "error")
         elif tipo == "skill":
             self.vivo_decidido.append({"quien": "código", "que": f'eligió la skill {evento["skill"]} v{evento["version"]}'})
             self._decidido(self.vivo_decidido)
@@ -278,7 +286,6 @@ class Panel:
                 self._agregar_linea(cuando, evento["tool"], detalle, "ok" if ok else "error")
         else:
             return
-        self._chips(self.vivo_resumen)
 
     def _agregar_linea(self, instante: str | None, actor: str, detalle: str, nivel: str = "info") -> None:
         self.vivo_lineas.append(_linea_traza(instante, actor, detalle, nivel))

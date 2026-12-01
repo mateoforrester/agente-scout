@@ -52,12 +52,25 @@ def _ms_desde(inicio: float) -> int:
     return round((time.perf_counter() - inicio) * 1000)
 
 
+def encontradas_en_la_busqueda(eventos: list[dict]) -> int | None:
+    """Cuántas vacantes trajo la última búsqueda del pedido (elegidas, en espera y descartadas)."""
+    total = None
+    for evento in eventos:
+        payload = evento["payload"]
+        if evento["event"] == "observation" and payload.get("tool") == "buscar_vacantes" and payload.get("ok"):
+            metadata = payload.get("metadata") or {}
+            total = (len(metadata.get("vacante_ids") or []) + len(metadata.get("pendientes_ids") or [])
+                     + len(metadata.get("descartadas") or []))
+    return total
+
+
 def pendientes_de_la_busqueda(eventos: list[dict]) -> list[str] | None:
     """Las vacantes de la última búsqueda del pedido que quedaron por evaluar.
 
-    La búsqueda informa `pendientes_ids` (las que no entraron en el lote de 10); las que el
-    agente evaluó después, en el mismo pedido, ya no cuentan. Devuelve `None` si el pedido no
-    buscó (por ejemplo, "evaluá las que faltan"): ahí valen las de la búsqueda anterior.
+    Son las que la búsqueda eligió (`vacante_ids`) y las que no entraron en el lote de 10
+    (`pendientes_ids`), menos las que el agente evaluó en el mismo pedido: así ninguna se pierde
+    aunque una evaluación haya quedado incompleta. Devuelve `None` si el pedido no buscó (por
+    ejemplo, "evaluá las que faltan"): ahí valen las de la búsqueda anterior.
     """
     pendientes: list[str] | None = None
     evaluadas: set[str] = set()
@@ -67,7 +80,7 @@ def pendientes_de_la_busqueda(eventos: list[dict]) -> list[str] | None:
             continue
         metadata = payload.get("metadata") or {}
         if payload.get("tool") == "buscar_vacantes":
-            pendientes = list(metadata.get("pendientes_ids") or [])
+            pendientes = list(metadata.get("vacante_ids") or []) + list(metadata.get("pendientes_ids") or [])
         elif payload.get("tool") == "evaluar_fit":
             evaluadas.update(r["vacante_id"] for r in metadata.get("resultados", []))
     return None if pendientes is None else [vid for vid in pendientes if vid not in evaluadas]
@@ -355,7 +368,8 @@ class Conversacion:
             pendientes = (self.agente.sin_evaluar(de_esta_busqueda) if de_esta_busqueda is not None
                           else self.agente.pendientes_de_la_conversacion(self.conv_id))
             self._mensaje_de_vacantes(evaluadas, descartadas, run_id=respuesta.run_id, reutilizadas=reutilizadas,
-                                      pendientes=pendientes, hubo_busqueda=de_esta_busqueda is not None)
+                                      pendientes=pendientes, hubo_busqueda=de_esta_busqueda is not None,
+                                      encontradas=encontradas_en_la_busqueda(eventos))
 
         if any(e["event"] == "cv_saved" for e in eventos):
             vacante_id = next(e["payload"]["vacante_id"] for e in eventos if e["event"] == "cv_saved")
@@ -365,15 +379,21 @@ class Conversacion:
                         run_id=respuesta.run_id, tipo="cv_final", datos={"vacante_id": vacante_id})
 
         pendiente = respuesta.pendiente
+        # Propuestas de otros pedidos de esta conversación que siguen esperando tu decisión.
+        otras = [(run_id, p) for run_id, p in self.agente.pendientes(conversacion_id=self.conv_id)
+                 if run_id != respuesta.run_id]
         if pendiente is None:
+            if otras and (evaluadas or descartadas):
+                self._decir(self._aviso_de_abiertas(otras, nueva=False), run_id=respuesta.run_id)
             return
         accion = pendiente["accion"]
         datos = {"run_id": respuesta.run_id, "action_id": accion["action_id"], "version": accion["version"]}
         if pendiente["tipo"] == "aprobar_intencion":
             vacante = pendiente.get("vacante") or {}
             fit = ((pendiente.get("evaluacion") or {}).get("evaluacion") or {}).get("fit")
+            aviso = (" " + self._aviso_de_abiertas(otras, nueva=True)) if otras else ""
             self._decir(f"La que mejor encaja es **{vacante.get('titulo')} · {vacante.get('empresa')}**"
-                        + (f" ({fit}%)" if fit is not None else "") + ". ¿Te adapto el CV para esta vacante?",
+                        + (f" ({fit}%)" if fit is not None else "") + ". ¿Te adapto el CV para esta vacante?" + aviso,
                         run_id=respuesta.run_id, tipo="propuesta", datos=datos)
         else:
             vacante = self.repo.obtener_vacante(accion["args"]["vacante_id"])
@@ -381,9 +401,28 @@ class Conversacion:
                         f"(versión {accion['version']}) para que lo revises.",
                         run_id=respuesta.run_id, tipo="cv", datos=datos)
 
+    def _aviso_de_abiertas(self, otras: list[tuple[str, dict]], *, nueva: bool) -> str:
+        """Avisa qué propuestas de antes siguen esperando tu decisión (más arriba en el chat)."""
+        if len(otras) > 1:
+            cuantas = f"{len(otras)} propuestas anteriores siguen"
+        else:
+            pendiente = otras[0][1]
+            vacante = pendiente.get("vacante") or {}
+            if not vacante:
+                vacante_id = ((pendiente.get("accion") or {}).get("args") or {}).get("vacante_id")
+                guardada = self.repo.obtener_vacante(vacante_id) if vacante_id else None
+                vacante = {"titulo": guardada.titulo, "empresa": guardada.empresa} if guardada else {}
+            fit = ((pendiente.get("evaluacion") or {}).get("evaluacion") or {}).get("fit")
+            nombre = (f"**{vacante.get('titulo')} · {vacante.get('empresa')}**" if vacante else "otra vacante")
+            que = "La propuesta anterior" if pendiente.get("tipo") == "aprobar_intencion" else "El CV en revisión"
+            cuantas = f"{que} ({nombre}" + (f", {fit}%" if fit is not None else "") + ") sigue"
+        return (f"{cuantas} esperando tu decisión más arriba"
+                + (": podés responder la que prefieras." if nueva else "."))
+
     def _mensaje_de_vacantes(self, ids: list[str], descartadas: list[dict], *, run_id: str | None = None,
                              encabezado: str | None = None, reutilizadas: set[str] | None = None,
-                             pendientes: list[str] | None = None, hubo_busqueda: bool = True) -> None:
+                             pendientes: list[str] | None = None, hubo_busqueda: bool = True,
+                             encontradas: int | None = None) -> None:
         orden = {"avanzar": 0, "revisar": 1, "descartar": 2}
         resultados = [r for r in (self.repo.ultima_evaluacion(self.user_id, vid) for vid in ids) if r]
         resultados.sort(key=lambda r: (orden[r.recomendacion], -(r.evaluacion.fit if r.evaluacion else 0)))
@@ -402,8 +441,31 @@ class Conversacion:
         faltan = f" Quedan {_cantidad(len(pendientes), 'vacante', 'vacantes')} por evaluar." if pendientes else ""
         verbo = "Encontré" if hubo_busqueda else "Evalué"
         mas = "" if hubo_busqueda else " más"
+        cuantas_recomendadas = _cantidad(recomendadas, 'recomendada', 'recomendadas')
+        if encabezado is None and hubo_busqueda and encontradas:
+            # "Encontré" cuenta lo que trajo la búsqueda; "evalué", lo que se evaluó: así las cuentas cierran.
+            fuera = ((" (1 no cumple tus condiciones)" if len(descartadas) == 1 else
+                      f" ({len(descartadas)} no cumplen tus condiciones)") if descartadas else "")
+            evaluables = encontradas - len(descartadas)
+            quedan = len(pendientes or [])
+            # Las que no se evaluaron ahora ni quedan pendientes ya tenían una evaluación de antes.
+            de_antes = max(0, evaluables - len(resultados) - quedan)
+            if quedan:
+                evalue = f"Evalué las {len(resultados)} más parecidas a tu perfil"
+            elif len(resultados) == 1 and not de_antes:
+                evalue = "La evalué"
+            elif de_antes:
+                evalue = f"Evalué {len(resultados)}"
+            else:
+                evalue = f"Evalué las {len(resultados)}"
+            antes = ""
+            if de_antes:
+                antes = (" La otra ya la habías evaluado antes." if de_antes == 1 else
+                         f" Las otras {de_antes} ya las habías evaluado antes.")
+            encabezado = (f"Encontré {_cantidad(encontradas, 'vacante', 'vacantes')}{fuera}. "
+                          f"{evalue} ({cuantas_recomendadas}).{antes}{conocidas}")
         titulo = encabezado or (f"{verbo} {_cantidad(len(resultados), 'vacante', 'vacantes')}{mas} "
-                                f"({_cantidad(recomendadas, 'recomendada', 'recomendadas')}).{conocidas}")
+                                f"({cuantas_recomendadas}).{conocidas}")
         # El aviso de las pendientes va al final (la pantalla lo muestra debajo de las tarjetas).
         texto = titulo + (" " + "; ".join(lineas) + "." if lineas else "") + faltan
         datos = {"encabezado": titulo, "ids": [r.vacante_id for r in resultados], "descartadas": descartadas,

@@ -186,15 +186,16 @@ rechaza. Una aprobación sobre una versión vieja devuelve 409.
 ## Evaluación
 
 ```bash
-pytest                                                    # 341 tests, sin red ni API key
+pytest                                                    # 352 tests, sin red ni API key
 python evals/run_evals.py --modo offline                  # examen con el modelo simulado
 python evals/run_evals.py --modo vivo --repeticiones 1    # examen con Gemini real (necesita la key)
 ```
 
-**Tests (341, con pytest).** De cada tool (`test_buscar_vacantes`, `test_evaluar_fit`,
+**Tests (352, con pytest).** De cada tool (`test_buscar_vacantes`, `test_evaluar_fit`,
 `test_analizar_vacante`, `test_cv`), del recorrido principal por el grafo con las dos pausas
-(`test_agent_graph`, `test_hitl`) y de punta a punta por la API y la interfaz (`test_api`,
-`test_app`).
+(`test_agent_graph`, `test_hitl`), de las reglas que el código garantiza aunque el modelo se
+equivoque (`test_lote_de_evaluacion`, `test_propuestas`) y de punta a punta por la API y la
+interfaz (`test_api`, `test_app`).
 
 **Casos de evaluación** ([`evals/datos/`](evals/datos/), ficticios): 3 perfiles de rubros
 distintos, 28 vacantes, 30 casos del evaluador con su respuesta esperada y 7 escenarios del agente

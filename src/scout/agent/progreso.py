@@ -53,13 +53,21 @@ def motivo_skill(reason: str | None) -> str:
 
 
 # Qué se muestra antes de ejecutar cada tool (sin datos personales).
-def mensaje_de_tool(tool: str, argumentos: dict) -> str:
+def mensaje_de_tool(tool: str, argumentos: dict, *, reutilizadas: int = 0) -> str:
     if tool == "buscar_vacantes":
         consulta = str(argumentos.get("consulta") or "").strip()[:60]
         return f"Buscando vacantes{f': {consulta}' if consulta else ''}"
     if tool == "evaluar_fit":
         cantidad = len(argumentos.get("vacante_ids") or [])
-        return f"Evaluando {cantidad} vacante{'s' if cantidad != 1 else ''} contra tu perfil"
+        nuevas = cantidad - reutilizadas
+        if not reutilizadas:
+            return f"Evaluando {cantidad} vacante{'s' if cantidad != 1 else ''} contra tu perfil"
+        if not nuevas:
+            if cantidad == 1:
+                return "Revisando la vacante que ya habías evaluado (no hace falta evaluarla de nuevo)"
+            return f"Revisando {cantidad} vacantes que ya habías evaluado (no hace falta evaluarlas de nuevo)"
+        ya = "1 ya estaba evaluada" if reutilizadas == 1 else f"{reutilizadas} ya estaban evaluadas"
+        return f"Evaluando {nuevas} vacante{'s' if nuevas != 1 else ''} nueva{'s' if nuevas != 1 else ''} ({ya})"
     if tool == "analizar_vacante_profundo":
         return "Leyendo la vacante completa para buscar el dato que falta"
     if tool == "proponer_adaptar_cv":

@@ -87,7 +87,13 @@ El agente ve en su contexto el perfil, las preferencias, las vacantes evaluadas 
 quedaron por evaluar en la última búsqueda y el chat de la conversación actual, ya resumido. Así
 entiende "adaptame el CV para la segunda" o "evaluá las que faltan" sin volver a buscar. Cuando el
 pedido de adaptar el CV nombra una vacante ya evaluada ("la de Puerto Sur"), la encuentra el código
-y se la indica al agente, para que no dependa de leerla bien en la lista.
+y se la indica al agente, para que no dependa de leerla bien en la lista. Con el mismo criterio,
+cuando el agente decide evaluar las vacantes de una búsqueda (o las que faltan), la lista completa
+de ids la arma el código: el modelo decide cuándo evaluar, pero no tiene que copiar diez ids largos.
+Y si hay una vacante recomendada para avanzar y el modelo responde en texto en lugar de proponerla,
+la propone el código, para que la aprobación siempre aparezca con sus botones. Si ya hay una
+propuesta esperando tu decisión, se propone otra solo si encaja mejor, y se avisa cuál sigue
+esperando.
 
 Antes de mandar el CV a Gemini se ocultan los datos personales (DNI, teléfono, email, dirección).
 "Borrar todo" elimina perfil, conversaciones, CVs, checkpoints y traza.

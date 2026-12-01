@@ -272,10 +272,15 @@ class ScoutAgent:
         run_id, thread_id = self._nuevo_run(objetivo, conversacion_id)
         self.repo.guardar_mensaje(self.user_id, "user", objetivo, run_id=run_id, conv_id=conversacion_id)
         compacto = compact_conversation(historial, keep_last=6)
+        pendientes = self.pendientes_de_la_conversacion(conversacion_id)
         conversacion = {
             "resumen": compacto["summary"],
             "reciente": "\n".join(f"- {m.get('role')}: {m.get('content')}" for m in compacto["recent"]),
-            "pendientes": self._texto_pendientes(self.pendientes_de_la_conversacion(conversacion_id)),
+            "pendientes": self._texto_pendientes(pendientes),
+            # La lista exacta: si el agente evalúa "las que faltan", el código completa los ids.
+            "pendientes_ids": pendientes,
+            # Propuestas de esta conversación que esperan tu decisión: se propone de a una, salvo una mejor.
+            "propuestas_abiertas": self.propuestas_abiertas(conversacion_id),
         }
         output = self._correr(
             {"run_id": run_id, "thread_id": thread_id, "conversacion_id": conversacion_id, "objetivo": objetivo,
@@ -323,6 +328,18 @@ class ScoutAgent:
         """State del checkpoint de un pedido y los próximos nodos (para inspeccionarlo)."""
         snapshot = self.graph.get_state(self._config(run_id))
         return {"values": dict(snapshot.values), "next": list(snapshot.next)}
+
+    def propuestas_abiertas(self, conversacion_id: str | None) -> list[dict]:
+        """Las vacantes con una pausa esperando tu decisión en la conversación, con su encaje."""
+        abiertas = []
+        for run_id, pendiente in self.pendientes(conversacion_id=conversacion_id):
+            vacante_id = ((pendiente.get("accion") or {}).get("args") or {}).get("vacante_id")
+            if not vacante_id:
+                continue
+            evaluacion = self.repo.ultima_evaluacion(self.user_id, vacante_id)
+            fit = evaluacion.evaluacion.fit if evaluacion and evaluacion.evaluacion else None
+            abiertas.append({"run_id": run_id, "vacante_id": vacante_id, "fit": fit, "tipo": pendiente.get("tipo")})
+        return abiertas
 
     def pendientes(self, *, conversacion_id: str | None = None) -> list[tuple[str, dict]]:
         """Pedidos que esperan una decisión (de una conversación, si se indica)."""

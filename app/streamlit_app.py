@@ -15,6 +15,7 @@ del agente vive en el backend.
 
 from __future__ import annotations
 
+from html import escape
 from pathlib import Path
 import sys
 
@@ -164,16 +165,16 @@ modo = listo["modo"]
 # Barra lateral, de lo más usado a lo menos usado: conversaciones → tu perfil → opciones (al fondo,
 # lo que casi no se toca y lo irreversible: borrar todo). Se completa más abajo, cuando ya se sabe
 # qué conversación está abierta.
-_MODOS = {
-    "real": ("real", "Modo real · Gemini + Get on Board y Himalayas"),
+# En modo real no hace falta aviso; solo se avisa cuando los datos o el modelo no son reales.
+_AVISOS_DE_MODO = {
     "real_con_vacantes_de_ejemplo": ("mixto", "Gemini real con vacantes de ejemplo (SCOUT_OFFLINE=1)"),
 }
 with st.sidebar:
-    clase_modo, texto_modo = _MODOS.get(modo, ("demo", "Modo demo · vacantes ficticias y modelo simulado (sin API key)"))
+    aviso_modo = "" if modo == "real" else '<span class="sc-modo {}"><span class="punto"></span>{}</span>'.format(
+        *_AVISOS_DE_MODO.get(modo, ("demo", "Modo demo · vacantes ficticias y modelo simulado (sin API key)")))
     st.markdown(f'<div class="sc-marca">{LOGO}<span class="nombre">Scout</span></div>'
                 '<div class="sc-bajada">Busca, evalúa y adapta tu CV; <b>nunca se postula por vos</b>.</div>'
-                f'<span class="sc-modo {clase_modo}"><span class="punto"></span>{texto_modo}</span>',
-                unsafe_allow_html=True)
+                + aviso_modo, unsafe_allow_html=True)
 
 
 # ---------------------------------------------------------------------------
@@ -284,7 +285,7 @@ def mensaje_perfil(mensaje: dict, vigente: bool) -> None:
 
 def tarjeta_vacante(vacante: dict, resultado: dict, clave: str, ya_vista: bool = False) -> None:
     ev = resultado.get("evaluacion")
-    with st.container(border=True):
+    with st.container(border=True, key=f"sc_tarjeta_{clave}"):
         c1, c2 = st.columns([5, 2])
         c1.markdown(formato.encabezado_tarjeta(vacante, resultado, ya_vista), unsafe_allow_html=True)
         if not resultado.get("restricciones_violadas") and c2.button("Adaptar CV", key=f"adaptar-{clave}"):
@@ -515,7 +516,10 @@ with st.sidebar:
     for c in conversaciones:
         etiqueta = ("⏸ " if c["pendientes"] else "💬 ") + (c["titulo"] or "Conversación nueva")
         if c["conv_id"] == conv_id:
-            st.markdown(f"**▸ {etiqueta}**")
+            # La abierta, como fila resaltada (la etiqueta ámbar avisa si espera una decisión tuya).
+            espera = '<span class="sc-conv-espera">esperando tu decisión</span>' if c["pendientes"] else ""
+            st.markdown(f'<div class="sc-conv-abierta"><span class="titulo">{escape(c["titulo"] or "Conversación nueva")}'
+                        f"</span>{espera}</div>", unsafe_allow_html=True)
             continue
         # Las otras conversaciones: el nombre para abrirla y el menú ⋮ para borrarla (abrir el menú
         # y tocar "Borrar conversación": dos clics). La abierta no se borra mientras la estás usando.

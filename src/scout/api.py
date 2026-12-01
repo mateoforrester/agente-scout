@@ -557,7 +557,7 @@ def eventos_replay(run_id: str) -> StreamingResponse:
 @app.get("/conversaciones/{conv_id}/pedidos", tags=["observación"], responses=_R404)
 def pedidos(conv_id: str) -> list[dict]:
     """Lo que costó la conversación: los pedidos al agente y lo que usó el modelo fuera de él (carga del CV,
-    vacante pegada), con tokens, costo y cómo terminó cada uno. Suma lo mismo que la barra lateral."""
+    vacante pegada), con tokens, costo y cómo terminó cada uno. La pestaña Pedidos muestra su total."""
     return _llamar(lambda: obtener_servicio().pedidos(conv_id))
 
 
