@@ -5,6 +5,8 @@ tus condiciones y, si lo aprobás, adapta tu CV a la que mejor encaja. **Nunca s
 
 Trabajo Final Integrador · Certificación Profesional en AI Agent Developer · ITBA.
 
+**Video demo:** [ver en Google Drive](https://drive.google.com/file/d/1Q0dpZZfzx8jTDsD8T7NEJaOEfuUAnnSq/view?usp=sharing)
+
 ## Integrantes
 
 Mateo Forrester
