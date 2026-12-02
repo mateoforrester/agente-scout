@@ -192,10 +192,20 @@ h3, [data-testid="stHeading"] h3 {letter-spacing:-.01em}
 """
 
 # Logo: una brújula simple en un círculo azul (SVG inline, sin archivos externos).
-LOGO = """<svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true">
-<circle cx="17" cy="17" r="16" fill="#2563EB"/>
-<circle cx="17" cy="17" r="10.5" fill="none" stroke="#ffffff" stroke-opacity=".55" stroke-width="1.5"/>
-<path d="M17 8.5 L20.2 17 L17 25.5 L13.8 17 Z" fill="#ffffff"/>
-<path d="M17 8.5 L20.2 17 L13.8 17 Z" fill="#fca5a5"/>
-<circle cx="17" cy="17" r="1.6" fill="#2563EB"/>
+# Logo: una lupa (buscar) con un tilde adentro (encaja). Archivos en app/assets/.
+LOGO = """<svg width="34" height="34" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <defs>
+    <linearGradient id="fsc" x1="8" y1="4" x2="58" y2="62" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3B82F6"/><stop offset="1" stop-color="#4338CA"/>
+    </linearGradient>
+    <linearGradient id="bsc" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#fsc)"/>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#bsc)"/>
+  <path d="M37.6 37.6 L47 47" stroke="#fff" stroke-width="7" stroke-linecap="round"/>
+  <circle cx="28" cy="28" r="13" fill="#fff" fill-opacity=".12" stroke="#fff" stroke-width="5.6"/>
+  <path d="M21.6 28.4 L26.2 33 L34.6 24" fill="none" stroke="#6EE7B7" stroke-width="4.4"
+        stroke-linecap="round" stroke-linejoin="round"/>
 </svg>"""

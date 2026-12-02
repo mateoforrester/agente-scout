@@ -31,10 +31,11 @@ from panel import Panel  # noqa: E402
 ACTOR = "usuario"  # quién decide en esta pantalla (en el chat no se marca como "desde la API")
 MODALIDADES = formato.MODALIDADES
 SENIORITIES = ["", "trainee", "junior", "semi_senior", "senior", "lead"]
-# Avatares del chat (íconos de Material, en lugar de los de fábrica).
-AVATAR = {"assistant": ":material/explore:", "user": ":material/person:"}
+# Ícono de Scout (pestaña del navegador y avatar del chat); el usuario lleva el ícono de persona.
+ICONO = str(Path(__file__).parent / "assets" / "scout_pestana.png")
+AVATAR = {"assistant": ICONO, "user": ":material/person:"}
 
-st.set_page_config(page_title="Scout", page_icon="🧭", layout="wide")
+st.set_page_config(page_title="Scout", page_icon=ICONO, layout="wide")
 
 
 @st.cache_resource
